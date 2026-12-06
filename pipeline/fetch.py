@@ -1,0 +1,624 @@
+#!/usr/bin/env python3
+"""Capa de datos de la Mesa de Trading (corre en GitHub Actions; sin IA).
+
+Modos:
+  live  cotizaciones en vivo (BYMA, EE.UU., cripto, FX), latest.json, noticias y manifest. Cada 30 min en horario de mercado.
+  full  todo lo de live + historias OHLC, FRED, curva del Tesoro, VIX, riesgo país, inflación, archivo diario de cierres
+        y engine/prices_universe.json (formato del motor). Después del cierre y antes de la apertura.
+
+Escribe en --out (la rama `data`). Cada fuente queda en manifest.json con ok, timestamp y error; una fuente caída no
+frena al resto. Los precios llevan fuente y fetched_at (UTC).
+"""
+import argparse, csv, datetime as dt, email.utils, html, io, json, os, re, sys, time, urllib.parse, urllib.request
+import xml.etree.ElementTree as ET
+
+UA_BROWSER = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+              "Accept": "application/json, text/plain, */*", "Accept-Language": "en-US,en;q=0.9"}
+UA_PLAIN = {"User-Agent": "curl/8.5.0", "Accept": "*/*"}
+UA_NASDAQ = dict(UA_BROWSER, Origin="https://www.nasdaq.com", Referer="https://www.nasdaq.com/")
+D912 = "https://data912.com"
+NOW = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
+TODAY = NOW.date()
+STAMP = NOW.isoformat().replace("+00:00", "Z")
+MANIFEST = {}
+
+
+def log(*a):
+    print(*a, file=sys.stderr, flush=True)
+
+
+def get(url, headers=UA_BROWSER, timeout=45, tries=2):
+    last = None
+    for i in range(tries):
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.read()
+        except Exception as e:  # noqa: BLE001
+            last = e
+            time.sleep(1.5 * (i + 1))
+    raise last
+
+
+def get_json(url, **kw):
+    return json.loads(get(url, **kw))
+
+
+def source(name, fn, *a, **kw):
+    """Corre una fuente y registra el resultado en el manifest."""
+    t = time.time()
+    try:
+        res = fn(*a, **kw)
+        MANIFEST[name] = {"ok": True, "ts": STAMP, "ms": int((time.time() - t) * 1000),
+                          "n": len(res) if hasattr(res, "__len__") else None}
+        return res
+    except Exception as e:  # noqa: BLE001
+        MANIFEST[name] = {"ok": False, "ts": STAMP, "ms": int((time.time() - t) * 1000), "error": repr(e)[:240]}
+        log("FALLÓ", name, repr(e)[:240])
+        return None
+
+
+def wjson(out, rel, obj):
+    p = os.path.join(out, rel)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w") as f:
+        json.dump(obj, f, ensure_ascii=False, separators=(",", ":"))
+
+
+def rjson(out, rel, default=None):
+    try:
+        with open(os.path.join(out, rel)) as f:
+            return json.load(f)
+    except Exception:  # noqa: BLE001
+        return default
+
+
+def wcsv(out, rel, rows, cols):
+    p = os.path.join(out, rel)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(cols)
+        for r in rows:
+            w.writerow([r.get(c, "") for c in cols])
+
+
+def rcsv(out, rel):
+    try:
+        with open(os.path.join(out, rel)) as f:
+            return list(csv.DictReader(f))
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def num(x):
+    if x is None:
+        return None
+    if isinstance(x, (int, float)):
+        return float(x)
+    s = str(x).replace("$", "").replace(",", "").replace("%", "").strip()
+    if s in ("", "N/A", "--", "."):
+        return None
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def merge_hist(old, new, keep=900):
+    """Une filas {date,...} priorizando las nuevas; ordena y recorta."""
+    m = {r["date"]: r for r in old}
+    m.update({r["date"]: r for r in new})
+    return [m[k] for k in sorted(m)][-keep:]
+
+
+# ---------------- BYMA y EE.UU. en vivo (data912) ----------------
+LIVE_EP = {"ar_bonds": "arg_bonds", "ar_notes": "arg_notes", "ar_corp": "arg_corp", "ar_stocks": "arg_stocks",
+           "ar_cedears": "arg_cedears", "ar_options": "arg_options", "usa_stocks": "usa_stocks", "usa_adrs": "usa_adrs"}
+
+
+def fetch_live(out):
+    q = {}
+    for key, ep in LIVE_EP.items():
+        rows = source("d912_" + ep, get_json, "%s/live/%s" % (D912, ep))
+        if rows:
+            q[key] = {r["symbol"]: r for r in rows if r.get("symbol")}
+            wjson(out, "quotes/%s.json" % key, {"fetched_at": STAMP, "source": "data912.com /live/" + ep, "rows": rows})
+    return q
+
+
+def usd_species(sym, symbols):
+    """Especie en dólares (D = MEP, C = cable) si existe otra especie del mismo instrumento (AL30 / AL30D, YMCJO / YMCJD)."""
+    if len(sym) < 4 or sym[-1] not in "DC":
+        return False
+    pre = sym[:-1]
+    return any(o != sym and o.startswith(pre) and len(o) in (len(sym) - 1, len(sym)) for o in symbols)
+
+
+def mep_ccl(q):
+    b = (q or {}).get("ar_bonds") or {}
+    res = {}
+    for k, sfx in (("MEP", "D"), ("CCL", "C")):
+        for base in ("AL30", "GD30"):
+            a, d = b.get(base), b.get(base + sfx)
+            if a and d and a.get("c") and d.get("c"):
+                res[k] = {"px": round(a["c"] / d["c"], 2), "src": "data912 %s/%s%s" % (base, base, sfx)}
+                break
+    return res
+
+
+# ---------------- EE.UU. (Nasdaq) ----------------
+def nasdaq_hist(sym, assetclass, years=6):
+    frm = (TODAY - dt.timedelta(days=int(365 * years))).isoformat()
+    u = "https://api.nasdaq.com/api/quote/%s/historical?assetclass=%s&fromdate=%s&todate=%s&limit=9999" % (
+        urllib.parse.quote(sym), assetclass, frm, TODAY.isoformat())
+    j = get_json(u, headers=UA_NASDAQ, timeout=60)
+    rows = (((j or {}).get("data") or {}).get("tradesTable") or {}).get("rows") or []
+    outr = []
+    for r in rows:
+        try:
+            d = dt.datetime.strptime(r["date"], "%m/%d/%Y").date().isoformat()
+        except (KeyError, ValueError):
+            continue
+        c = num(r.get("close"))
+        if c is None:
+            continue
+        outr.append({"date": d, "o": num(r.get("open")), "h": num(r.get("high")), "l": num(r.get("low")), "c": c, "v": num(r.get("volume"))})
+    if not outr:
+        raise ValueError("sin filas")
+    return sorted(outr, key=lambda r: r["date"])
+
+
+def nasdaq_quote(sym, assetclass):
+    u = "https://api.nasdaq.com/api/quote/%s/info?assetclass=%s" % (urllib.parse.quote(sym), assetclass)
+    j = get_json(u, headers=UA_NASDAQ, timeout=30)
+    pd_ = ((j or {}).get("data") or {}).get("primaryData") or {}
+    px = num(pd_.get("lastSalePrice"))
+    if px is None:
+        raise ValueError("sin precio")
+    return {"px": px, "chg_pct": num(pd_.get("percentageChange")), "ts_src": pd_.get("lastTradeTimestamp")}
+
+
+# ---------------- BYMA histórico (data912) ----------------
+def d912_hist(kind, sym):
+    rows = get_json("%s/historical/%s/%s" % (D912, kind, urllib.parse.quote(sym)), timeout=60)
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("sin historia")
+    return [{"date": r["date"][:10], "o": r.get("o"), "h": r.get("h"), "l": r.get("l"), "c": r.get("c"), "v": r.get("v")}
+            for r in rows if r.get("c") is not None][-900:]
+
+
+# ---------------- tasas, crédito, volatilidad ----------------
+def fred(sid):
+    cosd = (TODAY - dt.timedelta(days=500)).isoformat()
+    b = get("https://fred.stlouisfed.org/graph/fredgraph.csv?id=%s&cosd=%s" % (sid, cosd), headers=UA_PLAIN, timeout=25, tries=2)
+    rows = []
+    for r in csv.DictReader(io.StringIO(b.decode())):
+        v = num(r.get(sid))
+        if v is not None:
+            rows.append({"date": r.get("observation_date") or r.get("DATE"), "v": v})
+    if not rows:
+        raise ValueError("sin datos")
+    return rows
+
+
+def treasury_curve():
+    rows = []
+    for y in (TODAY.year - 1, TODAY.year):
+        u = ("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/%d/all?"
+             "type=daily_treasury_yield_curve&field_tdr_date_value=%d&page&_format=csv") % (y, y)
+        for r in csv.DictReader(io.StringIO(get(u, headers=UA_BROWSER).decode())):
+            d = dt.datetime.strptime(r["Date"], "%m/%d/%Y").date().isoformat()
+            rows.append({"date": d, **{k: num(v) for k, v in r.items() if k != "Date"}})
+    if not rows:
+        raise ValueError("sin curva")
+    return sorted(rows, key=lambda r: r["date"])
+
+
+def vix_hist():
+    b = get("https://cdn.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv", headers=UA_BROWSER)
+    rows = []
+    for r in csv.DictReader(io.StringIO(b.decode())):
+        d = dt.datetime.strptime(r["DATE"], "%m/%d/%Y").date().isoformat()
+        rows.append({"date": d, "o": num(r["OPEN"]), "h": num(r["HIGH"]), "l": num(r["LOW"]), "c": num(r["CLOSE"])})
+    return rows[-900:]
+
+
+def vix_live():
+    j = get_json("https://cdn.cboe.com/api/global/delayed_quotes/quotes/_VIX.json", headers=UA_BROWSER)
+    d = j.get("data") or {}
+    return {"px": num(d.get("current_price")), "chg_pct": num(d.get("percent_change")), "ts_src": d.get("last_trade_time")}
+
+
+# ---------------- Argentina (argentinadatos) ----------------
+AD = "https://api.argentinadatos.com/v1"
+
+
+def ad_dolares():
+    rows = get_json(AD + "/cotizaciones/dolares", timeout=60)
+    by = {}
+    for r in rows:
+        by.setdefault(r["casa"], []).append({"date": r["fecha"][:10], "compra": r.get("compra"), "venta": r.get("venta")})
+    return {k: sorted(v, key=lambda r: r["date"])[-600:] for k, v in by.items()}
+
+
+def ad_series(path):
+    rows = get_json(AD + path, timeout=60)
+    return [{"date": r["fecha"][:10], "v": r["valor"]} for r in rows if r.get("valor") is not None][-800:]
+
+
+# ---------------- cripto (Kraken) ----------------
+def kraken_ohlc(pair):
+    since = int((NOW - dt.timedelta(days=715)).timestamp())
+    j = get_json("https://api.kraken.com/0/public/OHLC?pair=%s&interval=1440&since=%d" % (pair, since))
+    if j.get("error"):
+        raise ValueError(j["error"])
+    res = [v for k, v in j["result"].items() if k != "last"][0]
+    return [{"date": dt.datetime.fromtimestamp(int(r[0]), dt.timezone.utc).date().isoformat(), "o": float(r[1]), "h": float(r[2]),
+             "l": float(r[3]), "c": float(r[4]), "v": float(r[6])} for r in res]
+
+
+def kraken_ticker(pairs):
+    j = get_json("https://api.kraken.com/0/public/Ticker?pair=" + ",".join(pairs))
+    if j.get("error"):
+        raise ValueError(j["error"])
+    return j["result"]
+
+
+# ---------------- noticias (RSS) ----------------
+def news(feeds):
+    items, seen = [], set()
+    for f in feeds:
+        try:
+            root = ET.fromstring(get(f["url"], headers=UA_BROWSER, timeout=30))
+        except Exception as e:  # noqa: BLE001
+            MANIFEST["news:" + urllib.parse.urlparse(f["url"]).netloc] = {"ok": False, "ts": STAMP, "error": repr(e)[:200]}
+            continue
+        host = urllib.parse.urlparse(f["url"]).netloc
+        n = 0
+        for it in root.iter("item"):
+            title = html.unescape((it.findtext("title") or "").strip())
+            link = (it.findtext("link") or "").strip()
+            src = it.find("source")
+            src_name = (src.text or "").strip() if src is not None and src.text else host.replace("www.", "").replace("feeds.content.dowjones.io", "marketwatch.com")
+            if " - " in title and src is not None:  # Google News agrega " - Medio" al final
+                title = title.rsplit(" - ", 1)[0].strip()
+            pub = it.findtext("pubDate")
+            try:
+                ts = email.utils.parsedate_to_datetime(pub).astimezone(dt.timezone.utc)
+            except Exception:  # noqa: BLE001
+                ts = NOW
+            key = re.sub(r"\W+", " ", title.lower())[:80]
+            if not title or not link.startswith("https://") or key in seen or (NOW - ts).days > 3:
+                continue
+            seen.add(key)
+            items.append({"ts": ts.replace(microsecond=0).isoformat().replace("+00:00", "Z"), "title": title[:220], "source": src_name[:60],
+                          "url": link, "region": f["region"]})
+            n += 1
+        MANIFEST["news:" + host + ":" + f["region"]] = {"ok": True, "ts": STAMP, "n": n}
+    items.sort(key=lambda x: x["ts"], reverse=True)
+    out, per = [], {}
+    for x in items:  # tope por región para que no domine una sola fuente
+        if per.get(x["region"], 0) < 20:
+            out.append(x)
+            per[x["region"]] = per.get(x["region"], 0) + 1
+    return out
+
+
+# ---------------- armado ----------------
+def last_two(rows, key="c"):
+    v = [r for r in rows if r.get(key) not in (None, "")]
+    if not v:
+        return None, None, None
+    a = float(v[-1][key])
+    b = float(v[-2][key]) if len(v) > 1 else None
+    return a, (round((a / b - 1) * 100, 3) if b else None), v[-1]["date"]
+
+
+def build_latest(out, q, extra):
+    L = {}
+
+    def put(key, px, chg=None, ccy=None, src=None, date=None, unit=None):
+        if px is None:
+            return
+        L[key] = {k: v for k, v in {"px": round(float(px), 6), "chg_pct": chg, "ccy": ccy, "src": src, "date": date, "unit": unit}.items() if v is not None}
+
+    # EE.UU.: ETFs y acciones (cotización Nasdaq en vivo si hay; si no, último cierre)
+    for sym, qd in (extra.get("us_quotes") or {}).items():
+        put(sym, qd["px"], qd.get("chg_pct"), "USD", "nasdaq.com")
+        if qd.get("ts_src"):
+            L[sym]["ts_src"] = str(qd["ts_src"])[:40]
+    for sym in ("SPY", "QQQ", "IWM", "DIA", "EEM", "GLD", "SLV", "USO", "TLT", "HYG", "UUP", "IBIT"):
+        if sym not in L:
+            c, ch, d = last_two(rcsv(out, "hist/us/%s.csv" % sym))
+            put(sym, c, ch, "USD", "nasdaq.com (cierre)", d)
+    us = (q or {}).get("usa_stocks") or {}
+    for sym in ("MSFT", "AAPL", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "MELI"):
+        r = us.get(sym)
+        if r and r.get("c"):
+            put(sym, r["c"], r.get("pct_change"), "USD", "data912 usa_stocks")
+    vl = extra.get("vix_live")
+    if vl and vl.get("px"):
+        put("VIX", vl["px"], vl.get("chg_pct"), "pts", "cboe.com (demorado)")
+    else:
+        c, ch, d = last_two(rcsv(out, "hist/vix.csv"))
+        put("VIX", c, ch, "pts", "cboe.com (cierre)", d)
+    fmap = {"UST3M": "DGS3MO", "UST2Y": "DGS2", "UST10Y": "DGS10", "UST30Y": "DGS30", "REAL10Y": "DFII10", "BE10Y": "T10YIE",
+            "HY_OAS": "BAMLH0A0HYM2", "IG_OAS": "BAMLC0A0CM", "USD_BROAD": "DTWEXBGS", "WTI": "DCOILWTICO", "SOFR": "SOFR"}
+    for k, sid in fmap.items():
+        rows = rcsv(out, "hist/fred/%s.csv" % sid)
+        if rows:
+            a = float(rows[-1]["v"])
+            b = float(rows[-2]["v"]) if len(rows) > 1 else None
+            unit = "pb" if k.endswith("OAS") else ("%" if k.startswith(("UST", "REAL", "BE", "SOFR")) else None)
+            chg_bp = round((a - b) * 100, 1) if b is not None and unit == "%" else (round((a - b) * 100, 1) if b is not None and unit == "pb" else None)
+            put(k, a * 100 if unit == "pb" else a, None, None, "FRED " + sid, rows[-1]["date"], unit)
+            if chg_bp is not None:
+                L[k]["chg_bp"] = chg_bp
+            elif b:
+                L[k]["chg_pct"] = round((a / b - 1) * 100, 3)
+    tc = rcsv(out, "hist/ust_curve.csv")
+    if tc:  # la curva del Tesoro sale el mismo día; pisa a FRED si es más nueva
+        last = tc[-1]
+        prev = tc[-2] if len(tc) > 1 else None
+        for k, col in (("UST3M", "3 Mo"), ("UST2Y", "2 Yr"), ("UST10Y", "10 Yr"), ("UST30Y", "30 Yr")):
+            if last.get(col) and (k not in L or last["date"] >= L[k].get("date", "")):
+                put(k, float(last[col]), None, None, "treasury.gov", last["date"], "%")
+                if prev and prev.get(col):
+                    L[k]["chg_bp"] = round((float(last[col]) - float(prev[col])) * 100, 1)
+    # Argentina
+    for k, v in mep_ccl(q).items():
+        put(k, v["px"], None, "ARS", v["src"])
+    dol = extra.get("dolares") or {}
+    for k, casa in (("OFICIAL", "oficial"), ("MAYORISTA", "mayorista"), ("BLUE", "blue")):
+        rows = dol.get(casa) or []
+        if rows:
+            c, ch, d = last_two([{"date": r["date"], "c": r["venta"]} for r in rows])
+            put(k, c, ch, "ARS", "argentinadatos " + casa, d)
+    if "MEP" not in L and dol.get("bolsa"):
+        c, ch, d = last_two([{"date": r["date"], "c": r["venta"]} for r in dol["bolsa"]])
+        put("MEP", c, ch, "ARS", "argentinadatos bolsa", d)
+    if "MEP" in L and "OFICIAL" in L:
+        put("BRECHA_MEP_PCT", (L["MEP"]["px"] / L["OFICIAL"]["px"] - 1) * 100, None, None, "calculado", unit="%")
+    if "MEP" in L and "CCL" in L:
+        put("CANJE_PCT", (L["CCL"]["px"] / L["MEP"]["px"] - 1) * 100, None, None, "calculado", unit="%")
+    rp = rcsv(out, "hist/riesgo_pais.csv")
+    if rp:
+        a = float(rp[-1]["v"])
+        b = float(rp[-2]["v"]) if len(rp) > 1 else None
+        put("RIESGO_PAIS", a, None, None, "argentinadatos", rp[-1]["date"], "pb")
+        if b is not None:
+            L["RIESGO_PAIS"]["chg_bp"] = round(a - b, 1)
+    inf = rcsv(out, "hist/inflacion_mensual.csv")
+    if inf:
+        put("INFLACION_MENSUAL", float(inf[-1]["v"]), None, None, "argentinadatos (INDEC)", inf[-1]["date"], "%")
+    infa = rcsv(out, "hist/inflacion_interanual.csv")
+    if infa:
+        put("INFLACION_INTERANUAL", float(infa[-1]["v"]), None, None, "argentinadatos (INDEC)", infa[-1]["date"], "%")
+    b = (q or {}).get("ar_bonds") or {}
+    for sym in ("AL30D", "GD30D", "GD35D", "GD41D", "AE38D", "GD46D"):
+        r = b.get(sym)
+        if r and r.get("c"):
+            put(sym, r["c"], r.get("pct_change"), "USD", "data912 arg_bonds")
+    st = (q or {}).get("ar_stocks") or {}
+    panel = [s for s in ("GGAL", "YPFD", "PAMP", "BMA", "TXAR", "ALUA", "CEPU", "TGSU2", "LOMA", "SUPV", "BBAR", "EDN", "CRES", "COME", "TECO2", "TRAN", "VALO", "IRSA", "METR", "TGNO4", "BYMA", "MIRG", "CVH", "HARG") if s in st]
+    for sym in ("GGAL", "YPFD", "PAMP", "BMA", "TXAR", "VIST"):
+        r = st.get(sym)
+        if r and r.get("c"):
+            put(sym, r["c"], r.get("pct_change"), "ARS", "data912 arg_stocks")
+    chg = [st[s]["pct_change"] for s in panel if st[s].get("pct_change") is not None]
+    if chg:
+        put("PANEL_LIDER_CHG", sum(chg) / len(chg), None, None, "promedio simple panel líder", unit="%")
+        L["PANEL_LIDER_CHG"]["breadth_up"] = sum(1 for x in chg if x > 0)
+        L["PANEL_LIDER_CHG"]["n"] = len(chg)
+    adr = (q or {}).get("usa_adrs") or {}
+    for sym in ("GGAL", "YPF", "PAM", "BMA", "VIST"):
+        r = adr.get(sym) or us.get(sym)
+        if r and r.get("c"):
+            put("ADR_" + sym, r["c"], r.get("pct_change"), "USD", "data912 usa_adrs")
+    # cripto
+    for k, t in (extra.get("crypto_ticker") or {}).items():
+        put(k, t["px"], t.get("chg_pct"), "USD", "kraken.com")
+    return {"asof": STAMP, "items": L}
+
+
+def engine_prices(out, q, latest, uni):
+    """prices.json con el formato del motor: OHLC de las historias + cierres diarios archivados del resto de BYMA."""
+    items = {}
+
+    def add(key, rows, ccy, src, n=40):
+        rr = [{k: (float(r[k]) if r.get(k) not in (None, "") else None) for k in ("o", "h", "l", "c")} | {"date": r["date"]} for r in rows[-n:]]
+        rr = [{k: v for k, v in r.items() if v is not None} for r in rr if r.get("c")]
+        if rr:
+            items[key] = {"ccy": ccy, "source": src, "closes": rr}
+
+    for sym in uni["us_etfs"] + uni["us_stocks"]:
+        add(sym + ".US", rcsv(out, "hist/us/%s.csv" % sym), "USD", "nasdaq.com OHLC")
+    for f in sorted(os.listdir(os.path.join(out, "hist/ar"))) if os.path.isdir(os.path.join(out, "hist/ar")) else []:
+        sym = f[:-4]
+        ccy = "USD" if (sym.endswith(("D", "C")) and sym[:-1] in (uni["ar_bonds"] + [x[:-1] for x in uni["ar_bonds"]])) else "ARS"
+        meta = rjson(out, "hist/ar_meta.json", {}).get(sym, {})
+        add(sym, rcsv(out, "hist/ar/" + f), meta.get("ccy", ccy), meta.get("src", "data912 OHLC"))
+    for k in ("BTC", "ETH", "SOL"):
+        add(k, rcsv(out, "hist/crypto/%s.csv" % k), "USD", "kraken OHLC")
+    # cierres diarios archivados (sin OHLC) para todo lo demás de BYMA
+    arch_dir = os.path.join(out, "closes")
+    files = sorted(os.listdir(arch_dir))[-15:] if os.path.isdir(arch_dir) else []
+    for f in files:
+        day = f[:-5]
+        for sym, rec in (rjson(out, "closes/" + f, {}).get("px") or {}).items():
+            if sym in items:
+                continue
+            items.setdefault("__tmp_" + sym, {"ccy": rec[2], "source": "data912 /live (cierre archivado)", "closes": []})["closes"].append({"date": day, "c": rec[0]})
+    for k in [k for k in items if k.startswith("__tmp_")]:
+        items[k[6:]] = items.pop(k)
+    mep_hist = rcsv(out, "hist/mep.csv")
+    mep_by = {r["date"]: float(r["mep"]) for r in mep_hist[-40:] if r.get("mep")}
+    mep = (latest["items"].get("MEP") or {}).get("px")
+    return {"asof": TODAY.isoformat(), "generated_at": STAMP, "mep": {"value": mep, "source": (latest["items"].get("MEP") or {}).get("src")},
+            "mep_by_date": mep_by, "items": items,
+            "_doc": "Claves: BYMA con su símbolo (GGAL, AL30D, SPYD); EE.UU. con sufijo .US (SPY.US); cripto BTC/ETH/SOL. CEDEAR D derivado = ARS / MEP del día."}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--mode", choices=["live", "full"], default="live")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--universe", default=os.path.join(os.path.dirname(__file__), "universe.json"))
+    a = ap.parse_args()
+    out = a.out
+    uni = json.load(open(a.universe))
+    prev_manifest = rjson(out, "manifest.json", {}) or {}
+    extra = {}
+
+    q = fetch_live(out)
+    # FX y cripto en vivo
+    kt = source("kraken_ticker", kraken_ticker, list(uni["crypto"].values()))
+    if kt:
+        cx = {}
+        for k, pair in uni["crypto"].items():
+            t = next((v for kk, v in kt.items() if pair[:3] in kk or kk.startswith(("X" + pair[:3], pair[:3]))), None)
+            if t:
+                last, opn = float(t["c"][0]), float(t["o"])
+                cx[k] = {"px": last, "chg_pct": round((last / opn - 1) * 100, 3) if opn else None}
+        extra["crypto_ticker"] = cx
+    extra["vix_live"] = source("cboe_vix_live", vix_live)
+    usq = {}
+    for sym in ("SPY", "QQQ", "IWM", "DIA", "GLD", "TLT", "USO", "HYG", "EEM", "UUP", "IBIT", "SLV"):
+        r = source("nasdaq_quote:" + sym, nasdaq_quote, sym, "etf")
+        if r:
+            usq[sym] = r
+    extra["us_quotes"] = usq
+    dol = source("ad_dolares", ad_dolares) if a.mode == "full" else None
+    if dol:
+        wjson(out, "hist/dolares.json", dol)
+    else:
+        dol = rjson(out, "hist/dolares.json", {})
+    extra["dolares"] = dol
+
+    if a.mode == "full":
+        # EE.UU. OHLC
+        yrs = lambda s: 6 if len(rcsv(out, "hist/us/%s.csv" % s)) < 250 else 0.3
+        for sym in uni["us_etfs"]:
+            rows = source("nasdaq_hist:" + sym, nasdaq_hist, sym, "etf", yrs(sym))
+            if rows:
+                wcsv(out, "hist/us/%s.csv" % sym, merge_hist(rcsv(out, "hist/us/%s.csv" % sym), rows, 1600), ["date", "o", "h", "l", "c", "v"])
+        for sym in uni["us_stocks"]:
+            rows = source("nasdaq_hist:" + sym, nasdaq_hist, sym, "stocks", yrs(sym))
+            if rows:
+                wcsv(out, "hist/us/%s.csv" % sym, merge_hist(rcsv(out, "hist/us/%s.csv" % sym), rows, 1600), ["date", "o", "h", "l", "c", "v"])
+        # BYMA OHLC (fijos + dinámicos por volumen)
+        meta = {}
+        ar_list = [("stocks", s) for s in uni["ar_stocks"]] + [("bonds", s) for s in uni["ar_bonds"]]
+        dyn = uni["ar_dynamic"]
+        if q.get("ar_notes") and dyn.get("notes_all"):
+            ar_list += [("bonds", s) for s in q["ar_notes"]]
+        if q.get("ar_corp"):
+            top = sorted(q["ar_corp"].values(), key=lambda r: -(r.get("v") or 0))[: dyn.get("corp_top", 15)]
+            ar_list += [("bonds", r["symbol"]) for r in top]
+        if q.get("ar_bonds"):
+            top = sorted(q["ar_bonds"].values(), key=lambda r: -(r.get("v") or 0))[: dyn.get("bonds_extra_top", 10)]
+            ar_list += [("bonds", r["symbol"]) for r in top]
+        ced_d = []
+        if q.get("ar_cedears"):
+            ds = [r for r in q["ar_cedears"].values() if r["symbol"].endswith("D") and r["symbol"][:-1] in q["ar_cedears"]]
+            ced_d = [r["symbol"] for r in sorted(ds, key=lambda r: -((r.get("v") or 0) * (r.get("c") or 0)))[: dyn.get("cedears_top_d", 40)]]
+            ar_list += [("cedears", s[:-1]) for s in ced_d]
+        seen = set()
+        for kind, sym in ar_list:
+            if (kind, sym) in seen:
+                continue
+            seen.add((kind, sym))
+            rows = source("d912_hist:%s/%s" % (kind, sym), d912_hist, kind, sym)
+            time.sleep(0.15)
+            if rows:
+                wcsv(out, "hist/ar/%s.csv" % sym, merge_hist(rcsv(out, "hist/ar/%s.csv" % sym), rows), ["date", "o", "h", "l", "c", "v"])
+                pool = set(q.get("ar_bonds") or {}) | set(q.get("ar_corp") or {}) | set(uni["ar_bonds"])
+                meta[sym] = {"kind": kind, "ccy": "USD" if (kind == "bonds" and usd_species(sym, pool)) else "ARS",
+                             "src": "data912 /historical/%s" % kind}
+        # MEP diario (AL30 / AL30D) y CEDEAR D derivado = ARS / MEP
+        a30, a30d = rcsv(out, "hist/ar/AL30.csv"), rcsv(out, "hist/ar/AL30D.csv")
+        dmap = {r["date"]: float(r["c"]) for r in a30d if r.get("c")}
+        mrows = [{"date": r["date"], "mep": round(float(r["c"]) / dmap[r["date"]], 4)} for r in a30 if r.get("c") and dmap.get(r["date"])]
+        if not mrows and dol.get("bolsa"):
+            mrows = [{"date": r["date"], "mep": r["venta"]} for r in dol["bolsa"] if r.get("venta")]
+        if mrows:
+            wcsv(out, "hist/mep.csv", mrows[-900:], ["date", "mep"])
+            mby = {r["date"]: float(r["mep"]) for r in mrows}
+            for dsym in ced_d:
+                base = rcsv(out, "hist/ar/%s.csv" % dsym[:-1])
+                drows = []
+                for r in base:
+                    m = mby.get(r["date"])
+                    if m and r.get("c"):
+                        drows.append({"date": r["date"], **{k: (round(float(r[k]) / m, 4) if r.get(k) not in (None, "") else "") for k in ("o", "h", "l", "c")}, "v": r.get("v")})
+                if drows:
+                    wcsv(out, "hist/ar/%s.csv" % dsym, drows[-900:], ["date", "o", "h", "l", "c", "v"])
+                    meta[dsym] = {"kind": "cedears_d_derivado", "ccy": "USD", "src": "data912 %s (ARS) / MEP AL30-AL30D del día" % dsym[:-1]}
+        old_meta = rjson(out, "hist/ar_meta.json", {}) or {}
+        old_meta.update(meta)
+        wjson(out, "hist/ar_meta.json", old_meta)
+        # tasas, crédito, VIX
+        fails = 0
+        for sid in uni["fred"]:
+            if fails >= 3:
+                MANIFEST["fred:" + sid] = {"ok": False, "ts": STAMP, "error": "omitida: FRED no responde (3 fallas seguidas)"}
+                continue
+            rows = source("fred:" + sid, fred, sid)
+            fails = 0 if rows else fails + 1
+            if rows:
+                wcsv(out, "hist/fred/%s.csv" % sid, merge_hist(rcsv(out, "hist/fred/%s.csv" % sid), rows, 700), ["date", "v"])
+        tc = source("treasury_curve", treasury_curve)
+        if tc:
+            cols = list(tc[-1].keys())
+            wcsv(out, "hist/ust_curve.csv", tc[-520:], cols)
+        vh = source("cboe_vix_hist", vix_hist)
+        if vh:
+            wcsv(out, "hist/vix.csv", vh, ["date", "o", "h", "l", "c"])
+        # Argentina macro
+        rp = source("ad_riesgo_pais", ad_series, "/finanzas/indices/riesgo-pais")
+        if rp:
+            wcsv(out, "hist/riesgo_pais.csv", rp, ["date", "v"])
+        for name, path in (("inflacion_mensual", "/finanzas/indices/inflacion"), ("inflacion_interanual", "/finanzas/indices/inflacionInteranual")):
+            r = source("ad_" + name, ad_series, path)
+            if r:
+                wcsv(out, "hist/%s.csv" % name, r[-60:], ["date", "v"])
+        # cripto OHLC
+        for k, pair in uni["crypto"].items():
+            rows = source("kraken_ohlc:" + k, kraken_ohlc, pair)
+            if rows:
+                wcsv(out, "hist/crypto/%s.csv" % k, merge_hist(rcsv(out, "hist/crypto/%s.csv" % k), rows, 1500), ["date", "o", "h", "l", "c", "v"])
+        # archivo diario de cierres de todo BYMA (sesión de hoy si es día hábil)
+        if TODAY.weekday() < 5 and q:
+            px = {}
+            for key, ccyf in (("ar_bonds", None), ("ar_notes", "ARS"), ("ar_corp", None), ("ar_stocks", "ARS"), ("ar_cedears", None)):
+                syms = set(q.get(key) or {})
+                for sym, r in (q.get(key) or {}).items():
+                    if r.get("c"):
+                        ccy = ccyf or ("USD" if usd_species(sym, syms) else "ARS")
+                        px[sym] = [r["c"], r.get("v"), ccy]
+            if NOW.hour >= 20:  # después del cierre de BYMA (17:00 ART = 20:00 UTC)
+                wjson(out, "closes/%s.json" % TODAY.isoformat(), {"date": TODAY.isoformat(), "fetched_at": STAMP, "px": px})
+                cd = os.path.join(out, "closes")
+                for f in sorted(os.listdir(cd))[:-90]:
+                    os.remove(os.path.join(cd, f))
+
+    nw = source("news", news, uni["news"])
+    if nw is not None:
+        wjson(out, "news.json", {"fetched_at": STAMP, "items": nw})
+    latest = build_latest(out, q, extra)
+    wjson(out, "latest.json", latest)
+    if a.mode == "full":
+        wjson(out, "engine/prices_universe.json", engine_prices(out, q, latest, uni))
+    # manifest: conserva el último estado de las fuentes que este modo no corrió
+    srcs = dict(prev_manifest.get("sources") or {})
+    srcs.update(MANIFEST)
+    ok = sum(1 for v in MANIFEST.values() if v.get("ok"))
+    wjson(out, "manifest.json", {"generated_at": STAMP, "mode": a.mode, "ok": ok, "failed": len(MANIFEST) - ok,
+                                 "last_full": STAMP if a.mode == "full" else prev_manifest.get("last_full"),
+                                 "sources": srcs})
+    log("modo %s: %d fuentes ok, %d fallidas" % (a.mode, ok, len(MANIFEST) - ok))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,15 @@
+name: tests
+on:
+  push:
+    branches: [main]
+    paths: ["engine.py", "params.json", "tests.py", "pipeline/**"]
+  pull_request:
+  workflow_dispatch:
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tests.py
+      - run: python3 -m py_compile pipeline/fetch.py pipeline/strategies.py

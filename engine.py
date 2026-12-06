@@ -7,7 +7,8 @@ Todo entra y sale como JSON. Sin red. Mismo input -> mismo output.
 
 Comandos:
   step     procesa eventos, fills, salidas, financiación e intereses; marca a mercado; NAV y benchmarks
-  size     dimensiona una idea y corre todos los chequeos de límites y costos
+  size     dimensiona una idea y corre todos los chequeos de límites, costos y validación
+  validate valida una idea (campos, lados de stop y targets, unidades, especie D, hurdle) antes de registrarla
   check    utilización de límites del libro actual
   cost     costo ida y vuelta y hurdle de una idea (para los heads antes de proponer)
   indicators  indicadores técnicos de una serie (SMA, momentum, vol, ATR, RSI)
@@ -24,7 +25,7 @@ Convenciones:
 import argparse, json, math, copy, sys
 import datetime as dt
 
-ENGINE_VERSION = "1.1"
+ENGINE_VERSION = "1.2"
 DERIV = {"cfd", "fx_cfd"}
 EPS = 1e-9
 
@@ -164,6 +165,23 @@ class Prices:
         ser, src = self.series(inst, obj)
         return (ser[-1][0], ser[-1][1], src) if ser else (None, None, None)
 
+    def bars(self, inst, obj=None):
+        """{fecha: {o, h, l, c}} sólo para filas con máximo y mínimo (OHLC). Proxy escalado si no hay precio directo."""
+        it = self.items.get(inst)
+        k = 1.0
+        if not it and obj and obj.get("proxy") and obj.get("proxy_ratio"):
+            it, k = self.items.get(obj["proxy"]), float(obj["proxy_ratio"])
+        out = {}
+        for r in (it or {}).get("closes") or []:
+            if r.get("c") is None or r.get("h") is None or r.get("l") is None:
+                continue
+            c, h, l = float(r["c"]) * k, float(r["h"]) * k, float(r["l"]) * k
+            o = float(r["o"]) * k if r.get("o") is not None else c
+            if not (l <= min(o, c) + EPS and h >= max(o, c) - EPS):
+                continue  # barra inconsistente: se ignora y se usa sólo el cierre
+            out[D(r["date"])] = {"o": o, "h": h, "l": l, "c": c}
+        return out
+
 
 # ---------------- costos ----------------
 def round_trip_cost(p, ac, ccy, liquid=False, horizon_days=0, direction="long", venue=None):
@@ -296,8 +314,74 @@ class Book:
             self.idea_update(pos.get("idea_id"), status="closed", outcome=outcome)
             self.out["closed"].append({"pos_id": pos["pos_id"], "instrument": pos["instrument"], **outcome})
 
+    # política de salida con barra diaria OHLC (charter sección 7: intradía conservador)
+    def eval_bar(self, pos, day, b):
+        p = self.p
+        s = sgn(pos["direction"])
+        o, h, l, c = b["o"], b["h"], b["l"], b["c"]
+        sl = p.slip(pos["asset_class"], pos.get("liquid"), pos.get("venue"))
+        pol = pos.get("exit_policy", "t1_be")
+        T = pos.get("targets") or []
+        lot = pos.get("lot", 1)
+        q = pos["qty"]
+        exits = []
+        touched_fav = lambda lvl: lvl is not None and ((s > 0 and h >= lvl) or (s < 0 and l <= lvl))
+        touched_adv = lambda lvl: lvl is not None and ((s > 0 and l <= lvl) or (s < 0 and h >= lvl))
+        gap_fav = lambda lvl: lvl is not None and ((s > 0 and o >= lvl) or (s < 0 and o <= lvl))
+        gap_adv = lambda lvl: lvl is not None and ((s > 0 and o <= lvl) or (s < 0 and o >= lvl))
+        tgt_px = lambda lvl: max(o, lvl) if s > 0 else min(o, lvl)  # orden límite en el target: ese precio o mejor
+        stop_px = lambda lvl: (min(o, lvl) if s > 0 else max(o, lvl)) * (1 - s * sl)  # stop: ese precio o peor, con slippage
+        stop_reason = lambda: "breakeven" if pos.get("t1_done") else "stop"
+
+        def take_targets(only_gap):
+            nonlocal q
+            ok = gap_fav if only_gap else touched_fav
+            if pol == "t1_be" and T:
+                t1, t2 = T[0], (T[1] if len(T) > 1 else None)
+                if not pos.get("t1_done") and ok(t1):
+                    half = floor_lot(q / 2.0, lot)
+                    if half <= EPS:
+                        exits.append((q, tgt_px(t1), "target"))
+                        q = 0.0
+                        return
+                    exits.append((half, tgt_px(t1), "target1"))
+                    q -= half
+                    pos["t1_done"] = True
+                    pos["stop"] = pos["entry_px"]
+                if pos.get("t1_done") and q > EPS and ok(t2):
+                    exits.append((q, tgt_px(t2), "target2"))
+                    q = 0.0
+            elif pol == "target_full" and T and ok(T[0]):
+                exits.append((q, tgt_px(T[0]), "target"))
+                q = 0.0
+
+        stop = pos.get("stop")
+        if stop is not None and gap_adv(stop):  # apertura más allá del stop: sale a la apertura
+            return [(q, o * (1 - s * sl), stop_reason())]
+        take_targets(only_gap=True)  # targets superados en la apertura se llenan primero
+        if q > EPS and touched_adv(pos.get("stop")):  # mismo día stop y target: se asume el stop
+            exits.append((q, stop_px(pos["stop"]), stop_reason()))
+            return exits
+        if q > EPS:
+            take_targets(only_gap=False)
+            if q > EPS and pos.get("t1_done") and pos.get("stop") is not None and ((s > 0 and c <= pos["stop"]) or (s < 0 and c >= pos["stop"])):
+                exits.append((q, pos["stop"] * (1 - s * sl), "breakeven"))
+                q = 0.0
+        pos["hw"] = max(pos.get("hw", c), c)
+        pos["lw"] = min(pos.get("lw", c), c)
+        if q > EPS and pol == "trailing_atr" and pos.get("atr") and pos.get("stop") is not None:
+            k = p.d["trailing_atr_k"]
+            trail = pos["hw"] - k * pos["atr"] if s > 0 else pos["lw"] + k * pos["atr"]
+            pos["stop"] = max(pos["stop"], trail) if s > 0 else min(pos["stop"], trail)
+        hu = pos.get("horizon_until")
+        if q > EPS and hu and day >= D(hu):
+            exits.append((q, c * (1 - s * sl), "time"))
+        return exits
+
     # política de salida por cierre
-    def eval_close(self, pos, day, c):
+    def eval_close(self, pos, day, c, bar=None):
+        if bar:
+            return self.eval_bar(pos, day, bar)
         p = self.p
         s = sgn(pos["direction"])
         pos["hw"] = max(pos.get("hw", c), c)
@@ -333,16 +417,36 @@ class Book:
             exits.append((q, out_px, "time"))
         return exits
 
-    def fill_price(self, o, c):
+    def fill_price(self, o, c, bar=None):
+        """Precio de llenado o None. Con barra OHLC: MKT a la apertura, LMT si el rango lo toca (a ese precio o mejor
+        si abre más allá), STOP si el rango lo toca (a ese precio o peor). Sin barra: al cierre (modelo v1.1)."""
         p = self.p
         s = 1 if str(o.get("side", "BUY" if sgn(o.get("direction")) > 0 else "SELL")).upper() == "BUY" else -1
         slip = p.slip(o["asset_class"], o.get("liquid"), o.get("venue"))
+        typ = str(o.get("type", "MKT")).upper()
+        if bar:
+            op, h, l = bar["o"], bar["h"], bar["l"]
+            if typ == "LMT":
+                lim = float(o["price"])
+                if (s > 0 and l > lim) or (s < 0 and h < lim):
+                    return None
+                return min(op, lim) if s > 0 else max(op, lim)
+            if typ == "STOP":
+                stp = float(o["price"])
+                if (s > 0 and h < stp) or (s < 0 and l > stp):
+                    return None
+                return (max(op, stp) if s > 0 else min(op, stp)) * (1 + s * slip)
+            return op * (1 + s * slip)
         px = c * (1 + s * slip)
-        if str(o.get("type", "MKT")).upper() == "LMT":
+        if typ == "LMT":
             lim = float(o["price"])
             if (s > 0 and c > lim) or (s < 0 and c < lim):
                 return None
             px = min(px, lim) if s > 0 else max(px, lim)
+        elif typ == "STOP":
+            stp = float(o["price"])
+            if (s > 0 and c < stp) or (s < 0 and c > stp):
+                return None
         return px
 
     def apply_event(self, ev, applied):
@@ -399,6 +503,7 @@ class Book:
         insts = {o["instrument"]: o for o in st["pending_orders"]}
         insts.update({x["instrument"]: x for x in st["positions"] if not x.get("closed")})
         sers = {i: self.px.series(i, obj) for i, obj in insts.items()}
+        bars = {i: self.px.bars(i, obj) for i, obj in insts.items()}
         days = sorted({d for ser, _ in sers.values() for d, _ in ser} |
                       {D(e["date"]) for e in events if D(e["date"]) <= asof})
         filled = set()
@@ -412,19 +517,34 @@ class Book:
                 c = dict(ser).get(day)
                 if c is None or day < D(o.get("valid_from") or asof) or (o.get("valid_until") and day > D(o["valid_until"])):
                     continue
+                bar = bars.get(o["instrument"], {}).get(day)
                 if o.get("action") == "close":
                     pos = next((x for x in st["positions"] if x["pos_id"] == o.get("pos_id") and not x.get("closed")), None)
                     if pos:
                         s = sgn(pos["direction"])
                         q = float(o.get("qty") or pos["qty"])
-                        px = c * (1 - s * p.slip(pos["asset_class"], pos.get("liquid"), pos.get("venue")))
-                        self.exit_position(pos, q, day, px, o.get("reason", "discretionary"), src)
+                        ref = bar["o"] if bar else c  # decidido antes de la apertura: con OHLC sale a la apertura
+                        px = ref * (1 - s * p.slip(pos["asset_class"], pos.get("liquid"), pos.get("venue")))
+                        self.exit_position(pos, q, day, px, o.get("reason", "discretionary"), (src or "") + (" (apertura)" if bar else ""))
                     filled.add(i)
                     continue
-                px = self.fill_price(o, c)
+                px = self.fill_price(o, c, bar)
                 if px is not None:
-                    self.open_position(o, day, px, src)
+                    pos = self.open_position(o, day, px, (src or "") + (" (OHLC)" if bar else ""))
                     filled.add(i)
+                    if bar and pos.get("stop") is not None:  # stop tocado el mismo día de la entrada
+                        s = sgn(pos["direction"])
+                        sl = p.slip(pos["asset_class"], pos.get("liquid"), pos.get("venue"))
+                        typ = str(o.get("type", "MKT")).upper()
+                        hit = (s > 0 and bar["l"] <= pos["stop"]) or (s < 0 and bar["h"] >= pos["stop"])
+                        if typ == "STOP":  # la entrada por ruptura no dice si el mínimo fue antes: sólo cuenta el cierre
+                            hit = (s > 0 and c <= pos["stop"]) or (s < 0 and c >= pos["stop"])
+                            xp = c * (1 - s * sl)
+                        else:
+                            xp = (min(px, pos["stop"]) if s > 0 else max(px, pos["stop"])) * (1 - s * sl)
+                        if hit:
+                            self.exit_position(pos, pos["qty"], day, xp, "stop", (src or "") + " (OHLC, mismo día)")
+                        pos["last_eval"] = str(day)
             for pos in st["positions"]:
                 if pos.get("closed") or day <= D(pos["entry_date"]) or day <= D(pos.get("last_eval", "1900-01-01")):
                     continue
@@ -432,7 +552,7 @@ class Book:
                 c = dict(ser).get(day)
                 if c is None:
                     continue
-                for q, px, reason in self.eval_close(pos, day, c):
+                for q, px, reason in self.eval_close(pos, day, c, bars.get(pos["instrument"], {}).get(day)):
                     self.exit_position(pos, q, day, px, reason, src)
                     if pos.get("closed"):
                         break
@@ -615,6 +735,140 @@ def cmd_step(a):
     jdump(out, a.out)
 
 
+# ---------------- validación de ideas (charter secciones 6, 8 y 9) ----------------
+ASSET_CLASSES = {"stock_ar", "cedear", "bond", "on", "letra", "option", "cfd", "fx_cfd", "crypto"}
+SLEEVES = {"core", "tactical", "opportunistic"}
+
+
+def validate_idea(p, idea, prices=None):
+    """Errores (bloquean) y advertencias de una idea antes de registrarla o dimensionarla."""
+    E, W, C = [], [], {}
+    g = idea.get
+    for f in ("id", "head", "sleeve", "strategy_tag", "venue", "instrument", "asset_class", "direction", "entry",
+              "stop", "targets", "conviction", "ccy", "thesis", "invalidation"):
+        if g(f) in (None, "", []):
+            E.append("falta el campo %s" % f)
+    if not (g("horizon_days") or g("horizon_until")):
+        E.append("falta horizon_days u horizon_until")
+    if E:
+        return {"ok": False, "errors": E, "warnings": W, "computed": C}
+    ac, venue, tag, sleeve = g("asset_class"), g("venue"), g("strategy_tag"), g("sleeve")
+    if ac not in ASSET_CLASSES:
+        E.append("asset_class desconocida: %s" % ac)
+    if sleeve not in SLEEVES:
+        E.append("sleeve desconocido: %s" % sleeve)
+    if tag not in (p.d.get("exit_policy_by_tag") or {}):
+        E.append("strategy_tag fuera de la lista del charter: %s" % tag)
+    vns = p.d.get("venues") or {}
+    if venue not in vns:
+        E.append("venue desconocido: %s" % venue)
+    elif ac not in (vns[venue].get("serves") or []):
+        E.append("%s no opera %s" % (venue, ac))
+    if g("ccy") not in ("USD", "ARS"):
+        E.append("ccy tiene que ser USD o ARS")
+    s = sgn(g("direction"))
+    entry = g("entry") or {}
+    typ = str(entry.get("type", "MKT")).upper()
+    if typ not in ("MKT", "LMT", "STOP"):
+        E.append("entry.type tiene que ser MKT, LMT o STOP")
+    try:
+        px = float(entry.get("price") or g("ref_px"))
+        stop = float(g("stop"))
+        T = [float(t) for t in g("targets") if t is not None]
+    except (TypeError, ValueError):
+        E.append("entrada, stop y targets tienen que ser números (entry.price o ref_px)")
+        return {"ok": False, "errors": E, "warnings": W, "computed": C}
+    if not T:
+        E.append("falta T1")
+        return {"ok": False, "errors": E, "warnings": W, "computed": C}
+    lv = [stop, px] + T
+    if any(x <= 0 for x in lv):
+        E.append("niveles no positivos")
+    if s > 0 and not (stop < px < T[0] and all(T[i] < T[i + 1] for i in range(len(T) - 1))):
+        E.append("largo: tiene que cumplirse stop < entrada < T1 < T2 (stop %s, entrada %s, targets %s)" % (stop, px, T))
+    if s < 0 and not (stop > px > T[0] and all(T[i] > T[i + 1] for i in range(len(T) - 1))):
+        E.append("corto: tiene que cumplirse stop > entrada > T1 > T2 (stop %s, entrada %s, targets %s)" % (stop, px, T))
+    risk = abs(px - stop)
+    rr = abs(T[0] - px) / risk if risk > EPS else 0.0
+    C["rr"] = rnd(rr, 3)
+    pol = p.policy_for(tag, g("exit_policy"))
+    if sleeve in ("tactical", "opportunistic") and pol != "carry_hold" and rr < p.d["limits"]["min_rr"] and not g("rr_justification"):
+        E.append("rr %.2f < %s en %s sin rr_justification" % (rr, p.d["limits"]["min_rr"], sleeve))
+    if g("rr") is not None and abs(float(g("rr")) - rr) > 0.15:
+        W.append("rr declarado %s distinto del calculado %.2f" % (g("rr"), rr))
+    hd = g("horizon_days") or 0
+    rt = round_trip_cost(p, ac, g("ccy"), g("liquid"), hd, g("direction", "long"), venue)
+    move = abs(T[0] - px) / px
+    C.update(rt_cost_pct=rnd(rt * 100, 3), move_to_t1_pct=rnd(move * 100, 3), hurdle_mult=rnd(move / rt, 2) if rt else None,
+             exit_policy=pol, family=p.family(tag))
+    if move < p.d["cost_hurdle_mult"] * rt and not g("hurdle_override_reason"):
+        E.append("no pasa el hurdle de costos: movimiento a T1 %.2f%% < %sx costo %.2f%%" % (move * 100, p.d["cost_hurdle_mult"], rt * 100))
+    if g("atr"):
+        k = risk / float(g("atr"))
+        C["stop_atr"] = rnd(k, 2)
+        if k < 0.5:
+            W.append("stop a %.2f ATR: dentro del ruido" % k)
+        elif k > 6:
+            W.append("stop a %.1f ATR: riesgo de cola" % k)
+    elif ac != "letra":
+        W.append("sin atr: el sizing no aplica el colchón de 0,5 ATR")
+    m = float(g("multiplier") or 1)
+    if ac in ("bond", "letra", "on") and abs(m - 0.01) > EPS:
+        W.append("bonos, ONs y letras cotizan cada 100 VN: multiplier esperado 0,01 (es %s)" % m)
+    if ac == "option" and venue == "Cocos" and abs(m - 100) > EPS:
+        W.append("opciones BYMA: multiplier esperado 100 (es %s)" % m)
+    if ac in DERIV and not g("margin_class"):
+        W.append("CFD sin margin_class")
+    if ac == "cedear" and g("ccy") == "USD":
+        df = g("d_factor")
+        if df is None:
+            E.append("CEDEAR en especie D sin d_factor (charter sección 9: precio D = subyacente / ratio x CCL/MEP)")
+        else:
+            df = float(df)
+            if not 0.85 <= df <= 1.25:
+                E.append("d_factor %.3f fuera de rango plausible (0,85-1,25)" % df)
+            u = g("underlying") or {}
+            if u.get("entry") and u.get("ratio"):
+                imp = float(u["entry"]) / float(u["ratio"]) * df
+                C["entry_from_underlying"] = rnd(imp, 4)
+                if abs(px / imp - 1) > 0.015:
+                    E.append("la entrada %.4f no corresponde al subyacente %.2f / ratio %s x d_factor %.3f = %.4f" % (px, float(u["entry"]), u["ratio"], df, imp))
+            if u.get("stop") and u.get("ratio") and abs(stop / (float(u["stop"]) / float(u["ratio"]) * df) - 1) > 0.015:
+                E.append("el stop no corresponde al stop del subyacente convertido con d_factor")
+    if prices is not None:
+        d, last, src = prices.last(g("instrument"), idea)
+        if last:
+            dev = px / last - 1
+            C.update(last_px=last, last_date=str(d), entry_vs_last_pct=rnd(dev * 100, 2))
+            if abs(dev) > 0.30:
+                E.append("entrada %.4f a %.0f%% del último precio %.4f (%s): probable error de unidades o especie" % (px, dev * 100, last, d))
+            elif typ == "LMT" and ((s > 0 and px > last * 1.02) or (s < 0 and px < last * 0.98)):
+                W.append("límite del lado comprador por encima del mercado (se llena como MKT)")
+            elif typ == "LMT" and abs(dev) > 0.12:
+                W.append("límite a %.1f%% del último precio: probabilidad de llenado baja" % (dev * 100))
+            if (s > 0 and stop >= last) or (s < 0 and stop <= last):
+                E.append("el stop ya está superado por el último precio %.4f" % last)
+        else:
+            W.append("sin precio de referencia para %s" % g("instrument"))
+    if not g("charter_version"):
+        W.append("falta charter_version")
+    if not g("data_refs"):
+        W.append("faltan data_refs (precio, fuente y timestamp)")
+    if sleeve == "core" and not (g("expected_return_12m_pct") and g("valuation_anchor")):
+        E.append("core requiere expected_return_12m_pct y valuation_anchor")
+    return {"ok": not E, "errors": E, "warnings": W, "computed": C}
+
+
+def cmd_validate(a):
+    p = Params(jload(a.params))
+    idea = jload(a.idea)
+    px = Prices(jload(a.prices)) if a.prices else None
+    res = validate_idea(p, idea, px)
+    res["engine_version"] = ENGINE_VERSION
+    res["idea_id"] = idea.get("id")
+    jdump(res, a.out)
+
+
 # ---------------- sizing y límites ----------------
 def exposures(st):
     return st.get("exposures_pct") or {}
@@ -735,6 +989,9 @@ def cmd_size(a):
         chk("rr_minimo", rr, ">= %s" % L["min_rr"], rr >= L["min_rr"] or not need, hard=need)
     chk("stop_definido", stop, "obligatorio", stop is not None)
     chk("veto_risk", idea.get("id"), "sin veto", not any(v in vetoes for v in (idea.get("id"), idea["instrument"])))
+    val = validate_idea(p, idea, Prices(jload(a.prices)) if getattr(a, "prices", None) else None)
+    chk("validacion", len(val["errors"]), "0 errores: " + " | ".join(val["errors"])[:400] if val["errors"] else "0 errores", val["ok"])
+    warns.extend(val["warnings"])
     if sleeve != "core" and risk_usd < 0.5 * target_risk * nav and qty >= lot:
         warns.append("tamaño menor al objetivo por el límite '%s'" % binding)
     ok = all(c["ok"] for c in checks if c["hard"])
@@ -1015,7 +1272,8 @@ def main():
         sp.set_defaults(fn=fn)
         return sp
     add("step", cmd_step, "state", "prices", "events", "params", "asof", "out")
-    add("size", cmd_size, "state", "idea", "params", "regime", "vetoes", "mep", "out")
+    add("size", cmd_size, "state", "idea", "params", "regime", "vetoes", "mep", "prices", "out")
+    add("validate", cmd_validate, "idea", "params", "prices", "out")
     add("check", cmd_check, "state", "params", "regime", "out")
     add("cost", cmd_cost, "idea", "params", "out")
     add("indicators", cmd_indicators, "closes", "freq", "out")

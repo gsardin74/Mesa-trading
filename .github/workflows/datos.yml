@@ -1,0 +1,52 @@
+name: datos
+# Capa de datos de la mesa: cotizaciones, historias, tasas, noticias y estrategias por regla -> rama `data`.
+on:
+  schedule:
+    - cron: "*/30 13-21 * * 1-5"   # en vivo cada 30 min (10:00-18:30 ART)
+    - cron: "50 21 * * 1-5"        # completo después del cierre (18:50 ART)
+    - cron: "20 10 * * 1-5"        # completo antes de la apertura (07:20 ART)
+    - cron: "15 14 * * 0,6"        # fin de semana: cripto y noticias
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [full, live]
+        default: full
+concurrency:
+  group: datos
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  datos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: code
+      - name: Rama data actual
+        run: |
+          git clone -q --depth 1 --branch data "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" data \
+            || (mkdir -p data && cd data && git init -q && git checkout -q -b data)
+      - name: Modo
+        id: m
+        run: |
+          M=live
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then M="${{ inputs.mode }}"; fi
+          case "${{ github.event.schedule }}" in "50 21 * * 1-5"|"20 10 * * 1-5"|"15 14 * * 0,6") M=full;; esac
+          echo "mode=$M" >> "$GITHUB_OUTPUT"
+      - name: Datos
+        run: python3 code/pipeline/fetch.py --mode ${{ steps.m.outputs.mode }} --out data
+      - name: Estrategias por regla
+        if: steps.m.outputs.mode == 'full'
+        run: python3 code/pipeline/strategies.py --data data --engine code/engine.py --params code/params.json
+      - name: Publicar (un solo commit, sin historia)
+        run: |
+          cd data
+          git config user.name "mesa-datos"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -q --orphan snap
+          git add -A
+          git commit -q -m "datos ${{ steps.m.outputs.mode }} $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -q -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" snap:data

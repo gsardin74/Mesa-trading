@@ -12,6 +12,21 @@ def w(name, obj):
     return p
 
 
+def full(idea, **kw):
+    """Completa una idea de prueba con los campos de pre-registro que exige el validador."""
+    d = {"head": "TEST", "conviction": 3, "thesis": "prueba", "invalidation": "prueba", "charter_version": "1.5",
+         "data_refs": [{"what": "test"}]}
+    ac = idea.get("asset_class")
+    d["venue"] = {"cfd": "Pepperstone", "fx_cfd": "Pepperstone", "crypto": "Binance"}.get(ac, "Cocos")
+    if ac == "cedear" and idea.get("ccy") == "USD":
+        d["d_factor"] = 1.0
+    if idea.get("sleeve") == "core":
+        d.update(expected_return_12m_pct=15, valuation_anchor="prueba")
+    d.update(idea)
+    d.update(kw)
+    return d
+
+
 def run(*args):
     out = os.path.join(W, "out.json")
     r = subprocess.run(E + list(args) + ["--out", out], capture_output=True, text=True)
@@ -129,11 +144,11 @@ print("E ok: secuencia", reasons, "R final", oE["closed"][0]["r_multiple"])
 stF = oA["state"]
 ideaF = {"id": "I-NAS", "instrument": "NAS100", "asset_class": "cfd", "ccy": "USD", "direction": "long", "entry": {"type": "MKT", "price": 25000},
          "stop": 24250, "targets": [26500], "atr": 300, "lot": 0.1, "sleeve": "opportunistic", "strategy_tag": "macro_trend", "horizon_days": 15, "adv_usd": 1e9, "broad_etf": True}
-sF = run("size", "--state", w("sF.json", stF), "--idea", w("iF.json", ideaF), "--params", P, "--regime", "NEUTRAL")
+sF = run("size", "--state", w("sF.json", stF), "--idea", w("iF.json", full(ideaF)), "--params", P, "--regime", "NEUTRAL")
 assert sF["ok"], sF
 ideaG = {"id": "I-AMZN", "instrument": "AMZND", "asset_class": "cedear", "ccy": "USD", "direction": "long", "entry": {"type": "LMT", "price": 1.86},
          "stop": 1.80, "targets": [1.93], "atr": 0.03, "sleeve": "opportunistic", "strategy_tag": "us_technical_breakout", "horizon_days": 7, "adv_usd": 130000}
-sG = run("size", "--state", w("sF.json", stF), "--idea", w("iG.json", ideaG), "--params", P, "--regime", "NEUTRAL")
+sG = run("size", "--state", w("sF.json", stF), "--idea", w("iG.json", full(ideaG)), "--params", P, "--regime", "NEUTRAL")
 hur = [c for c in sG["checks"] if c["name"] == "hurdle_costos"][0]
 assert not sG["ok"] and not hur["ok"], sG
 print("F ok: NAS100 CFD qty %s (límite: %s, riesgo %.2f%%); AMZND swing rechazada por costos (%.2f%% ida y vuelta vs movimiento %.2f%%)" % (
@@ -183,10 +198,10 @@ stI = copy.deepcopy(oA["state"])
 ideaI = {"id": "I-SPYD", "instrument": "SPYD", "asset_class": "cedear", "ccy": "USD", "direction": "long", "entry": {"type": "LMT", "price": 30.0},
          "stop": 27.0, "targets": [36.0], "atr": 0.5, "sleeve": "core", "strategy_tag": "us_quality_compounder", "issuer": "SPY", "broad_etf": True,
          "target_weight_pct": 30, "horizon_days": 365, "adv_usd": 5e6}
-s1 = run("size", "--state", w("sI.json", stI), "--idea", w("iI.json", ideaI), "--params", P, "--regime", "NEUTRAL")
+s1 = run("size", "--state", w("sI.json", stI), "--idea", w("iI.json", full(ideaI)), "--params", P, "--regime", "NEUTRAL")
 stI["pending_orders"].append({"idea_id": "I-SPYD", "instrument": "SPYD", "asset_class": "cedear", "ccy": "USD", "direction": "long", "qty": s1["qty"],
                               "type": "LMT", "price": 30.0, "stop": 27.0, "sleeve": "core", "issuer": "SPY"})
-s2 = run("size", "--state", w("sI2.json", stI), "--idea", w("iI.json", ideaI), "--params", P, "--regime", "NEUTRAL")
+s2 = run("size", "--state", w("sI2.json", stI), "--idea", w("iI.json", full(ideaI)), "--params", P, "--regime", "NEUTRAL")
 assert s2["qty"] < s1["qty"], (s1["qty"], s2["qty"])
 print("I ok: segunda aprobación del mismo emisor limitada %s -> %s (límite %s)" % (s1["qty"], s2["qty"], s2["binding_constraint"]))
 print("TODOS LOS TESTS OK (incl. I)")
@@ -206,7 +221,56 @@ print("   Lecap 120 días: Cocos %.3f%% | Balanz %.3f%%" % (lec["rt_cost_pct"], 
 ideaN = {"id": "I-USTEC", "instrument": "USTEC", "asset_class": "cfd", "ccy": "USD", "venue": "Exness", "margin_class": "index_us", "direction": "long",
          "entry": {"price": 25000}, "stop": 24250, "targets": [26500], "atr": 300, "lot": 0.01, "sleeve": "opportunistic", "strategy_tag": "macro_trend",
          "horizon_days": 15, "adv_usd": 1e9, "broad_etf": True}
-sN = run("size", "--state", w("sF.json", oA["state"]), "--idea", w("iN.json", ideaN), "--params", P, "--regime", "NEUTRAL")
+sN = run("size", "--state", w("sF.json", oA["state"]), "--idea", w("iN.json", full(ideaN)), "--params", P, "--regime", "NEUTRAL")
 assert sN["ok"], sN
 print("   USTEC Exness lote 0,01: qty %s, nocional USD %s, riesgo %.2f%%, límite %s" % (sN["qty"], sN["notional_usd"], sN["risk_pct"], sN["binding_constraint"]))
 print("TODOS LOS TESTS OK (incl. J)")
+
+# K: validador de ideas (charter v1.4-1.5: especie D, lados, unidades)
+pxK = {"asof": "2026-12-04", "mep": {"value": 1660.57}, "items": {"MSFTD": {"ccy": "USD", "source": "data912", "closes": [{"date": "2026-12-04", "c": 15.90}]}}}
+baseK = full({"id": "K-MSFT", "instrument": "MSFTD", "asset_class": "cedear", "ccy": "USD", "direction": "long", "sleeve": "core",
+              "strategy_tag": "us_quality_compounder", "entry": {"type": "LMT", "price": 14.67}, "stop": 12.83, "targets": [18.67, 20.0],
+              "atr": 0.52, "horizon_days": 365, "adv_usd": 5e5, "d_factor": 1.06, "underlying": {"entry": 440, "stop": 385, "ratio": 30}})
+vK1 = run("validate", "--idea", w("vk1.json", baseK), "--params", P, "--prices", w("pk.json", pxK))
+assert not vK1["ok"] and any("subyacente" in e for e in vK1["errors"]), vK1
+okK = dict(baseK, entry={"type": "LMT", "price": 15.55}, stop=13.60, targets=[19.79, 21.2])
+vK2 = run("validate", "--idea", w("vk2.json", okK), "--params", P, "--prices", w("pk.json", pxK))
+assert vK2["ok"], vK2
+vK3 = run("validate", "--idea", w("vk3.json", dict(okK, stop=16.0)), "--params", P)
+assert not vK3["ok"] and any("stop < entrada" in e for e in vK3["errors"]), vK3
+vK4 = run("validate", "--idea", w("vk4.json", dict(okK, entry={"type": "LMT", "price": 26280.0}, stop=24000.0, targets=[33000.0], underlying={})), "--params", P, "--prices", w("pk.json", pxK))
+assert not vK4["ok"] and any("unidades" in e for e in vK4["errors"]), vK4
+vK5 = run("validate", "--idea", w("vk5.json", {k: v for k, v in okK.items() if k != "d_factor"}), "--params", P)
+assert not vK5["ok"] and any("d_factor" in e for e in vK5["errors"]), vK5
+sK = run("size", "--state", w("sK.json", oA["state"]), "--idea", w("vk1.json", baseK), "--params", P, "--regime", "NEUTRAL", "--prices", w("pk.json", pxK))
+assert not sK["ok"] and [c for c in sK["checks"] if c["name"] == "validacion"][0]["ok"] is False, sK
+print("K ok: validador frena MSFTD mal convertida (%s), stop del lado equivocado, error de unidades y falta de d_factor" % vK1["computed"].get("entry_from_underlying"))
+
+
+# L: fills y salidas con OHLC (intradía conservador)
+def stepL(order, bars, asof):
+    st = copy.deepcopy(oA["state"])
+    st["positions"], st["pending_orders"] = [], [order]
+    px = {"asof": asof, "mep": {"value": 1450.0}, "items": {"TST": {"ccy": "USD", "source": "t", "closes": bars}}}
+    return run("step", "--state", w("sL.json", st), "--prices", w("pL.json", px), "--params", P, "--asof", asof)
+
+ordL = {"idea_id": "L1", "instrument": "TST", "asset_class": "cfd", "venue": "Exness", "ccy": "USD", "direction": "long", "side": "BUY", "qty": 1,
+        "multiplier": 1, "lot": 1, "type": "LMT", "price": 100.0, "valid_from": "2026-12-07", "valid_until": "2026-12-11", "stop": 95.0,
+        "targets": [110.0], "strategy_tag": "us_mean_reversion", "horizon_until": "2027-01-30", "margin_class": "index_us"}
+slipL = 0.0003
+o1 = stepL(ordL, [{"date": "2026-12-07", "o": 103, "h": 104, "l": 99.5, "c": 102}, {"date": "2026-12-08", "o": 101, "h": 111, "l": 94, "c": 105}], "2026-12-08")
+r1 = [(l["reason"], round(l["px"], 4)) for l in o1["ledger"]]
+assert r1 == [("entry", 100.0), ("stop", round(95 * (1 - slipL), 4))], r1
+o2 = stepL(ordL, [{"date": "2026-12-07", "o": 98, "h": 99, "l": 97, "c": 98.5}, {"date": "2026-12-08", "o": 112, "h": 113, "l": 111, "c": 112}], "2026-12-08")
+r2 = [(l["reason"], round(l["px"], 4)) for l in o2["ledger"]]
+assert r2 == [("entry", 98.0), ("target", 112.0)], r2
+o3 = stepL(dict(ordL, type="MKT", price=None, qty=2, stop=96.0, targets=[105.0, 115.0], strategy_tag="rates_duration"),
+           [{"date": "2026-12-07", "o": 100, "h": 101, "l": 99, "c": 100.5}, {"date": "2026-12-08", "o": 101, "h": 106, "l": 100.5, "c": 104},
+            {"date": "2026-12-09", "o": 103, "h": 116, "l": 102, "c": 114}], "2026-12-09")
+r3 = [(l["reason"], l["qty"], round(l["px"], 4)) for l in o3["ledger"]]
+assert r3 == [("entry", 2.0, round(100 * (1 + slipL), 4)), ("target1", 1.0, 105.0), ("target2", 1.0, 115.0)], r3
+o4 = stepL(dict(ordL, stop=97.0), [{"date": "2026-12-07", "o": 101, "h": 102, "l": 96, "c": 98}], "2026-12-07")
+r4 = [(l["reason"], round(l["px"], 4)) for l in o4["ledger"]]
+assert r4 == [("entry", 100.0), ("stop", round(97 * (1 - slipL), 4))], r4
+print("L ok: OHLC -> límite tocado, gap a favor, T1/T2 parciales y stop el mismo día:", r1, r2, r3, r4)
+print("TODOS LOS TESTS OK (incl. K y L)")
