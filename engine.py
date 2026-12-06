@@ -686,7 +686,7 @@ def mark_and_metrics(st, p, px, asof, out):
     # benchmarks
     e = st["engine"]
     b = e.setdefault("bench", {})
-    d, c, _ = px.last("SPY")
+    d, c, _ = px.last("SPY.US") if "SPY.US" in px.items else px.last("SPY")  # capa de datos: EE.UU. con sufijo .US
     if c is not None:
         if "spy_base" not in b:
             b.update(spy_base=c, spy_last=c, spy_last_date=str(d), b6040=1.0)

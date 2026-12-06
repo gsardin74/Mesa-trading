@@ -42,10 +42,21 @@ def series(rel):
             continue
         f = lambda k: float(r[k]) if r.get(k) not in (None, "") else None
         out[r["date"]] = {"o": f("o"), "h": f("h"), "l": f("l"), "c": c}
-    return out
+    return despike(out)
 
 
-MEP = {r["date"]: float(r["mep"]) for r in rcsv("hist/mep.csv") if r.get("mep")}
+def despike(s):
+    """Saca ruedas con error de datos: salto de más de 30% que se revierte al día siguiente (p. ej. precios a la mitad un día)."""
+    ks = sorted(s)
+    bad = set()
+    for i in range(1, len(ks) - 1):
+        a, b, c = s[ks[i - 1]]["c"], s[ks[i]]["c"], s[ks[i + 1]]["c"]
+        if a and b and c and abs(b / a - 1) > 0.30 and abs(c / b - 1) > 0.25 and (b / a - 1) * (c / b - 1) < 0:
+            bad.add(ks[i])
+    return {k: v for k, v in s.items() if k not in bad}
+
+
+MEP = {k: v["c"] for k, v in despike({r["date"]: {"c": float(r["mep"])} for r in rcsv("hist/mep.csv") if r.get("mep")}).items()}
 
 
 def mep_on(day, _cache={}):

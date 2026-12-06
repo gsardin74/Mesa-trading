@@ -225,9 +225,7 @@ def vix_hist():
 
 
 def vix_live():
-    j = get_json("https://cdn.cboe.com/api/global/delayed_quotes/quotes/_VIX.json", headers=UA_BROWSER)
-    d = j.get("data") or {}
-    return {"px": num(d.get("current_price")), "chg_pct": num(d.get("percent_change")), "ts_src": d.get("last_trade_time")}
+    return nasdaq_quote("VIX", "index")
 
 
 # ---------------- Argentina (argentinadatos) ----------------
@@ -339,7 +337,7 @@ def build_latest(out, q, extra):
             put(sym, r["c"], r.get("pct_change"), "USD", "data912 usa_stocks")
     vl = extra.get("vix_live")
     if vl and vl.get("px"):
-        put("VIX", vl["px"], vl.get("chg_pct"), "pts", "cboe.com (demorado)")
+        put("VIX", vl["px"], vl.get("chg_pct"), "pts", "nasdaq.com (índice)")
     else:
         c, ch, d = last_two(rcsv(out, "hist/vix.csv"))
         put("VIX", c, ch, "pts", "cboe.com (cierre)", d)
@@ -482,7 +480,7 @@ def main():
                 last, opn = float(t["c"][0]), float(t["o"])
                 cx[k] = {"px": last, "chg_pct": round((last / opn - 1) * 100, 3) if opn else None}
         extra["crypto_ticker"] = cx
-    extra["vix_live"] = source("cboe_vix_live", vix_live)
+    extra["vix_live"] = source("nasdaq_vix", vix_live)
     usq = {}
     for sym in ("SPY", "QQQ", "IWM", "DIA", "GLD", "TLT", "USO", "HYG", "EEM", "UUP", "IBIT", "SLV"):
         r = source("nasdaq_quote:" + sym, nasdaq_quote, sym, "etf")
@@ -552,6 +550,12 @@ def main():
                     m = mby.get(r["date"])
                     if m and r.get("c"):
                         drows.append({"date": r["date"], **{k: (round(float(r[k]) / m, 4) if r.get(k) not in (None, "") else "") for k in ("o", "h", "l", "c")}, "v": r.get("v")})
+                live_d = ((q.get("ar_cedears") or {}).get(dsym) or {}).get("c")
+                if drows and live_d and drows[-1]["date"] == TODAY.isoformat() and NOW.hour >= 20:
+                    r = drows[-1]  # el cierre real de la especie D manda; máximo y mínimo se ajustan para contenerlo
+                    r["c"] = float(live_d)
+                    r["h"] = max(float(r["h"] or r["c"]), r["c"])
+                    r["l"] = min(float(r["l"] or r["c"]), r["c"])
                 if drows:
                     wcsv(out, "hist/ar/%s.csv" % dsym, drows[-900:], ["date", "o", "h", "l", "c", "v"])
                     meta[dsym] = {"kind": "cedears_d_derivado", "ccy": "USD", "src": "data912 %s (ARS) / MEP AL30-AL30D del día" % dsym[:-1]}
@@ -613,11 +617,17 @@ def main():
     # manifest: conserva el último estado de las fuentes que este modo no corrió
     srcs = dict(prev_manifest.get("sources") or {})
     srcs.update(MANIFEST)
-    ok = sum(1 for v in MANIFEST.values() if v.get("ok"))
-    wjson(out, "manifest.json", {"generated_at": STAMP, "mode": a.mode, "ok": ok, "failed": len(MANIFEST) - ok,
+    nohist = sorted(k for k, v in MANIFEST.items() if not v.get("ok") and k.startswith("d912_hist") and "sin historia" in v.get("error", ""))
+    for k in nohist:
+        srcs.pop(k, None)
+    real = {k: v for k, v in MANIFEST.items() if k not in nohist}
+    ok = sum(1 for v in real.values() if v.get("ok"))
+    wjson(out, "manifest.json", {"generated_at": STAMP, "mode": a.mode, "ok": ok, "failed": len(real) - ok,
+                                 "failed_sources": sorted(k for k, v in real.items() if not v.get("ok")),
+                                 "no_history_in_source": [k.split(":", 1)[1] for k in nohist],
                                  "last_full": STAMP if a.mode == "full" else prev_manifest.get("last_full"),
                                  "sources": srcs})
-    log("modo %s: %d fuentes ok, %d fallidas" % (a.mode, ok, len(MANIFEST) - ok))
+    log("modo %s: %d fuentes ok, %d fallidas" % (a.mode, ok, len(real) - ok))
 
 
 if __name__ == "__main__":
