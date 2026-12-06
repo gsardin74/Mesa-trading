@@ -480,7 +480,7 @@ def main():
                 last, opn = float(t["c"][0]), float(t["o"])
                 cx[k] = {"px": last, "chg_pct": round((last / opn - 1) * 100, 3) if opn else None}
         extra["crypto_ticker"] = cx
-    extra["vix_live"] = source("nasdaq_vix", vix_live)
+    extra["vix_live"] = None  # sin fuente intradía gratuita confiable: se usa el cierre diario de CBOE
     usq = {}
     for sym in ("SPY", "QQQ", "IWM", "DIA", "GLD", "TLT", "USO", "HYG", "EEM", "UUP", "IBIT", "SLV"):
         r = source("nasdaq_quote:" + sym, nasdaq_quote, sym, "etf")
