@@ -1,0 +1,399 @@
+{
+ "version": "1.1",
+ "initial_capital": 10000,
+ "inception": "2026-12-07",
+ "commission": {
+  "stock_ar": 0.006,
+  "cedear": 0.006,
+  "bond": 0.004,
+  "on": 0.004,
+  "letra": 0.002,
+  "option": 0.008,
+  "cfd": 0.0002,
+  "fx_cfd": 5e-05,
+  "crypto": 0.001
+ },
+ "slippage": {
+  "stock_ar_liquid": 0.0025,
+  "stock_ar": 0.005,
+  "cedear": 0.002,
+  "bond": 0.0015,
+  "on": 0.0025,
+  "letra": 0.0005,
+  "option": 0.01,
+  "cfd": 0.0003,
+  "fx_cfd": 0.0001,
+  "crypto": 0.0005
+ },
+ "conversion_ars": 0.005,
+ "cfd_ref_rate": 0.04,
+ "cfd_financing_spread": 0.025,
+ "cash_rate_usd": 0.03,
+ "risk_per_idea": {
+  "opportunistic": [
+   0.01,
+   0.015
+  ],
+  "tactical": [
+   0.0075,
+   0.0125
+  ],
+  "core": [
+   0.0075,
+   0.0125
+  ]
+ },
+ "core_default_weight": 0.1,
+ "atr_buffer": 0.5,
+ "limits": {
+  "max_issuer": 0.2,
+  "max_broad_etf": 0.35,
+  "max_sector": 0.35,
+  "max_country_ar": 0.6,
+  "max_crypto": 0.15,
+  "max_option_premium": 0.05,
+  "max_open_risk": 0.1,
+  "liquidity_frac": 0.1,
+  "min_rr": 1.5,
+  "max_margin": 0.3
+ },
+ "regimes": {
+  "RISK-ON": {
+   "gross": 150,
+   "sleeves": {
+    "core": [
+     30,
+     60
+    ],
+    "tactical": [
+     15,
+     40
+    ],
+    "opportunistic": [
+     10,
+     40
+    ],
+    "cash": [
+     0,
+     30
+    ]
+   }
+  },
+  "NEUTRAL": {
+   "gross": 120,
+   "sleeves": {
+    "core": [
+     25,
+     50
+    ],
+    "tactical": [
+     10,
+     35
+    ],
+    "opportunistic": [
+     5,
+     30
+    ],
+    "cash": [
+     10,
+     50
+    ]
+   }
+  },
+  "RISK-OFF": {
+   "gross": 80,
+   "sleeves": {
+    "core": [
+     15,
+     40
+    ],
+    "tactical": [
+     0,
+     25
+    ],
+    "opportunistic": [
+     0,
+     20
+    ],
+    "cash": [
+     30,
+     80
+    ]
+   }
+  },
+  "CRISIS": {
+   "gross": 40,
+   "sleeves": {
+    "core": [
+     0,
+     25
+    ],
+    "tactical": [
+     0,
+     10
+    ],
+    "opportunistic": [
+     0,
+     10
+    ],
+    "cash": [
+     60,
+     100
+    ]
+   }
+  }
+ },
+ "breakers": [
+  {
+   "dd": -8,
+   "name": "dd8_riesgo_oportunistico_mitad"
+  },
+  {
+   "dd": -12,
+   "name": "dd12_sin_nuevas_oportunisticas",
+   "gross_mult": 0.75
+  },
+  {
+   "dd": -18,
+   "name": "dd18_solo_core_y_coberturas"
+  },
+  {
+   "dd": -20,
+   "name": "dd20_limite_mandato_cerrar_no_core"
+  }
+ ],
+ "cost_hurdle_mult": 3,
+ "rebalance_band_pp": 5,
+ "rebalance_min_usd": 300,
+ "trailing_atr_k": 3,
+ "default_exit_policy": "t1_be",
+ "exit_policy_by_tag": {
+  "macro_trend": "trailing_atr",
+  "commodity_trend": "trailing_atr",
+  "fx_trend": "trailing_atr",
+  "crypto_trend": "trailing_atr",
+  "us_technical_breakout": "trailing_atr",
+  "ar_equity_momentum": "trailing_atr",
+  "us_sector_rotation": "trailing_atr",
+  "us_earnings_momentum": "trailing_atr",
+  "us_mean_reversion": "target_full",
+  "crypto_mean_reversion": "target_full",
+  "ar_curve_rv": "target_full",
+  "ar_ley_spread": "target_full",
+  "ar_ccl_arb": "target_full",
+  "ar_ons_spread": "target_full",
+  "ar_carry_pesos": "carry_hold",
+  "us_quality_compounder": "target_full",
+  "us_value": "target_full",
+  "ar_equity_value": "target_full",
+  "ar_hd_duration": "t1_be",
+  "rates_duration": "t1_be",
+  "ar_options_income": "time",
+  "ar_options_directional": "time",
+  "macro_event": "time",
+  "hedge": "time",
+  "gold_hedge": "time"
+ },
+ "families": {
+  "tendencia": [
+   "macro_trend",
+   "commodity_trend",
+   "fx_trend",
+   "crypto_trend",
+   "us_technical_breakout",
+   "ar_equity_momentum",
+   "us_sector_rotation",
+   "us_earnings_momentum"
+  ],
+  "reversion_y_valor_relativo": [
+   "us_mean_reversion",
+   "crypto_mean_reversion",
+   "ar_curve_rv",
+   "ar_ley_spread",
+   "ar_ccl_arb",
+   "ar_ons_spread"
+  ],
+  "carry": [
+   "ar_carry_pesos"
+  ],
+  "valor_y_calidad": [
+   "us_quality_compounder",
+   "us_value",
+   "ar_equity_value"
+  ],
+  "duracion": [
+   "ar_hd_duration",
+   "rates_duration"
+  ],
+  "opciones_y_eventos": [
+   "ar_options_income",
+   "ar_options_directional",
+   "macro_event"
+  ],
+  "coberturas": [
+   "hedge",
+   "gold_hedge"
+  ]
+ },
+ "regime_hysteresis_readings": 2,
+ "shadow": {
+  "band_frac": 0.02,
+  "trend": {
+   "universe": [
+    "SPY",
+    "QQQ",
+    "IWM",
+    "EEM",
+    "GLD",
+    "TLT",
+    "BTC"
+   ],
+   "asset_class": {
+    "BTC": "crypto"
+   },
+   "default_asset_class": "cedear",
+   "target_vol": 0.15,
+   "max_mult": 2.0
+  },
+  "carry": {
+   "min_spread_monthly": 0.005,
+   "max_rp_change_bp": 150,
+   "asset_class": "letra"
+  }
+ },
+ "vat": 0.21,
+ "default_margin_rate": {
+  "index_us": 0.05,
+  "index": 0.05,
+  "stock": 0.2,
+  "metal": 0.05,
+  "fx": 0.0333,
+  "energy": 0.1,
+  "crypto": 0.5,
+  "default": 0.05
+ },
+ "venues": {
+  "Cocos": {
+   "type": "ar_broker",
+   "serves": [
+    "stock_ar",
+    "cedear",
+    "bond",
+    "on",
+    "letra",
+    "option"
+   ],
+   "vat": true,
+   "commission": {
+    "stock_ar": 0.0045,
+    "cedear": 0.0045,
+    "bond": 0.0045,
+    "on": 0.0045,
+    "letra": {
+     "tna": 0.015
+    },
+    "option": 0.0045
+   },
+   "market_fees": {
+    "stock_ar": 0.0008,
+    "cedear": 0.0008,
+    "bond": 0.0001,
+    "on": 0.0001,
+    "letra": 0.0001,
+    "option": 0.002
+   },
+   "conversion_ars": 0.0065,
+   "source": "Rankia, tarifario Cocos actualizado 13/10/2026, plan estándar personas humanas; IVA 21% aparte; derechos de mercado BYMA estimados (confirmar con un boleto real)"
+  },
+  "Balanz": {
+   "type": "ar_broker",
+   "serves": [
+    "letra"
+   ],
+   "vat": true,
+   "commission": {
+    "stock_ar": 0.005,
+    "cedear": 0.005,
+    "bond": 0.005,
+    "on": 0.005,
+    "letra": 0.001,
+    "option": 0.005
+   },
+   "market_fees": {
+    "stock_ar": 0.0008,
+    "cedear": 0.0008,
+    "bond": 0.0001,
+    "on": 0.0001,
+    "letra": 0.0001,
+    "option": 0.002
+   },
+   "conversion_ars": 0.0075,
+   "source": "Rankia, tarifario Balanz (comisiones máximas); letras en pesos hasta 0,10%"
+  },
+  "Exness": {
+   "type": "cfd",
+   "serves": [
+    "cfd",
+    "fx_cfd"
+   ],
+   "commission": {
+    "cfd": 0.0,
+    "fx_cfd": 0.0
+   },
+   "slippage": {
+    "cfd": 0.0003,
+    "fx_cfd": 0.0001
+   },
+   "swap_free": true,
+   "margin_rate": {
+    "index_us": 0.0025,
+    "index": 0.005,
+    "stock": 0.05,
+    "metal": 0.005,
+    "fx": 0.002,
+    "energy": 0.01,
+    "crypto": 0.01,
+    "default": 0.01
+   },
+   "source": "Cuenta Standard: sin comisión (spread); swap-free en índices, acciones, cripto y oro según nivel de la cuenta; 1:400 fijo en US30/US500/USTEC. Confirmar swap y tamaño de contrato en la plataforma"
+  },
+  "Pepperstone": {
+   "type": "cfd",
+   "serves": [
+    "cfd",
+    "fx_cfd"
+   ],
+   "commission": {
+    "cfd": 0.0,
+    "fx_cfd": 3.5e-05
+   },
+   "slippage": {
+    "cfd": 0.0003,
+    "fx_cfd": 0.0001
+   },
+   "swap_free": false,
+   "margin_rate": {
+    "index_us": 0.05,
+    "index": 0.05,
+    "stock": 0.2,
+    "metal": 0.05,
+    "fx": 0.0333,
+    "default": 0.05
+   },
+   "source": "Razor; financiación overnight = cfd_ref_rate + cfd_financing_spread; margen supuesto retail 1:20 (confirmar)"
+  },
+  "Binance": {
+   "type": "crypto",
+   "serves": [
+    "crypto"
+   ],
+   "commission": {
+    "crypto": 0.001
+   },
+   "slippage": {
+    "crypto": 0.0005
+   },
+   "source": "spot, comisión estándar 0,10%"
+  }
+ }
+}
