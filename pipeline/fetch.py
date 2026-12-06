@@ -264,6 +264,8 @@ def kraken_ticker(pairs):
 
 
 # ---------------- noticias (RSS) ----------------
+NOISE = re.compile(r"/make-it/|/select/|prediction market|robinhood|motley fool|horóscopo|horoscopo|a cuánto cotiza|cotizan hoy en|price on dec|price at dec|"
+                   r"dogecoin|shiba|meme coin|stocks? to buy|millionaire|retire|social security", re.I)
 def news(feeds):
     items, seen = [], set()
     for f in feeds:
@@ -287,7 +289,7 @@ def news(feeds):
             except Exception:  # noqa: BLE001
                 ts = NOW
             key = re.sub(r"\W+", " ", title.lower())[:80]
-            if not title or not link.startswith("https://") or key in seen or (NOW - ts).days > 3:
+            if not title or not link.startswith("https://") or key in seen or (NOW - ts).days > 3 or NOISE.search(title + " " + link + " " + src_name):
                 continue
             seen.add(key)
             items.append({"ts": ts.replace(microsecond=0).isoformat().replace("+00:00", "Z"), "title": title[:220], "source": src_name[:60],
@@ -297,7 +299,7 @@ def news(feeds):
     items.sort(key=lambda x: x["ts"], reverse=True)
     out, per = [], {}
     for x in items:  # tope por región para que no domine una sola fuente
-        if per.get(x["region"], 0) < 20:
+        if per.get(x["region"], 0) < 15:
             out.append(x)
             per[x["region"]] = per.get(x["region"], 0) + 1
     return out

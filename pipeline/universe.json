@@ -176,7 +176,7 @@
   },
   {
    "region": "US",
-   "url": "https://www.cnbc.com/id/100003114/device/rss/rss.html"
+   "url": "https://www.cnbc.com/id/10000664/device/rss/rss.html"
   },
   {
    "region": "US",
@@ -185,6 +185,10 @@
   {
    "region": "CRIPTO",
    "url": "https://news.google.com/rss/search?q=bitcoin+OR+ethereum+OR+crypto+market+when:1d&hl=en-US&gl=US&ceid=US:en"
+  },
+  {
+   "region": "AR",
+   "url": "https://news.google.com/rss/search?q=Caputo+OR+%22Tesoro%22+licitaci%C3%B3n+OR+reservas+BCRA+OR+inflaci%C3%B3n+INDEC+when:2d&hl=es-419&gl=AR&ceid=AR:es-419"
   }
  ]
 }
