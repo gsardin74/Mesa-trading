@@ -443,7 +443,9 @@ def kraken_ticker(pairs):
 
 # ---------------- noticias (RSS) ----------------
 NOISE = re.compile(r"/make-it/|/select/|prediction market|robinhood|motley fool|horóscopo|horoscopo|a cuánto cotiza|cotizan hoy en|price on dec|price at dec|"
-                   r"dogecoin|shiba|meme coin|stocks? to buy|millionaire|retire|social security", re.I)
+                   r"dogecoin|shiba|meme coin|stocks? to buy|millionaire|retire|social security|moneyist|"
+                   r"\b(husband|wife|girlfriend|boyfriend|grandmother|grandfather|in-laws?|stepson|stepdaughter|inheritance|divorce)\b", re.I)
+PERSONAL = re.compile(r"^(?=.*(\b(?i:my|we|we're|we’re|our|me)\b|\bI\b|\bI[’']m\b)).*\?\s*$")  # consultorio de finanzas personales
 def news(feeds):
     items, seen = [], set()
     for f in feeds:
@@ -467,7 +469,7 @@ def news(feeds):
             except Exception:  # noqa: BLE001
                 ts = NOW
             key = re.sub(r"\W+", " ", title.lower())[:80]
-            if not title or not link.startswith("https://") or key in seen or (NOW - ts).days > 3 or NOISE.search(title + " " + link + " " + src_name):
+            if not title or not link.startswith("https://") or key in seen or (NOW - ts).days > 3 or NOISE.search(title + " " + link + " " + src_name) or PERSONAL.search(title):
                 continue
             seen.add(key)
             items.append({"ts": ts.replace(microsecond=0).isoformat().replace("+00:00", "Z"), "title": title[:220], "source": src_name[:60],
@@ -500,6 +502,10 @@ def build_latest(out, q, extra):
         if px is None:
             return
         L[key] = {k: v for k, v in {"px": round(float(px), 6), "chg_pct": chg, "ccy": ccy, "src": src, "date": date, "unit": unit}.items() if v is not None}
+        if unit and str(unit).startswith("%") and chg not in (None, 0) and float(px):  # tasas: la variación en pb, no relativa
+            prev = float(px) / (1 + chg / 100)
+            L[key]["chg_bp"] = round((float(px) - prev) * 100, 1)
+            del L[key]["chg_pct"]
 
     # EE.UU.: ETFs y acciones (cotización Nasdaq en vivo si hay; si no, último cierre)
     for sym, qd in (extra.get("us_quotes") or {}).items():
