@@ -112,6 +112,42 @@ def merge_hist(old, new, keep=900):
     return [m[k] for k in sorted(m)][-keep:]
 
 
+# ---------------- eventos corporativos (splits) ----------------
+SUSPECT = []
+
+
+def adjust_splits(rows, events):
+    """Ajusta OHLC y volumen antes de cada split de la tabla. Idempotente: sólo ajusta si el salto sigue en la serie."""
+    rows = [dict(r) for r in rows]
+    for date, ratio in events:
+        prev = [r for r in rows if r["date"] < date and r.get("c") not in (None, "")]
+        post = [r for r in rows if r["date"] >= date and r.get("c") not in (None, "")]
+        if not prev or not post:
+            continue
+        jump = float(prev[-1]["c"]) / float(post[0]["c"])
+        if abs(jump / ratio - 1) > 0.35:  # ya ajustada (salto ≈ 1) o el dato no coincide con la tabla
+            continue
+        for r in rows:
+            if r["date"] < date:
+                for k in ("o", "h", "l", "c"):
+                    if r.get(k) not in (None, ""):
+                        r[k] = round(float(r[k]) / ratio, 6)
+                if r.get("v") not in (None, ""):
+                    r["v"] = round(float(r["v"]) * ratio, 2)
+    return rows
+
+
+def flag_jumps(sym, rows, lo=0.25, hi=4.0):
+    """Saltos de un día > 4x que no revierten en 3 ruedas: posible split o cambio de ratio sin ajustar."""
+    c = [(r["date"], float(r["c"])) for r in rows if r.get("c") not in (None, "")]
+    for i in range(1, len(c)):
+        x = c[i][1] / c[i - 1][1] if c[i - 1][1] else 1
+        if x < lo or x > hi:
+            nxt = [v for _, v in c[i + 1:i + 4]]
+            if not any(lo <= v / c[i - 1][1] <= hi for v in nxt):
+                SUSPECT.append({"symbol": sym, "date": c[i][0], "factor": round(1 / x, 3)})
+
+
 # ---------------- BYMA y EE.UU. en vivo (data912) ----------------
 LIVE_EP = {"ar_bonds": "arg_bonds", "ar_notes": "arg_notes", "ar_corp": "arg_corp", "ar_stocks": "arg_stocks",
            "ar_cedears": "arg_cedears", "ar_options": "arg_options", "usa_stocks": "usa_stocks", "usa_adrs": "usa_adrs"}
@@ -525,6 +561,7 @@ def main():
             ced_d = [r["symbol"] for r in sorted(ds, key=lambda r: -((r.get("v") or 0) * (r.get("c") or 0)))[: dyn.get("cedears_top_d", 40)]]
             ar_list += [("cedears", s[:-1]) for s in ced_d]
         seen = set()
+        splits = (uni.get("corporate_actions") or {}).get("splits") or {}
         for kind, sym in ar_list:
             if (kind, sym) in seen:
                 continue
@@ -532,7 +569,9 @@ def main():
             rows = source("d912_hist:%s/%s" % (kind, sym), d912_hist, kind, sym)
             time.sleep(0.15)
             if rows:
-                wcsv(out, "hist/ar/%s.csv" % sym, merge_hist(rcsv(out, "hist/ar/%s.csv" % sym), rows), ["date", "o", "h", "l", "c", "v"])
+                merged = adjust_splits(merge_hist(rcsv(out, "hist/ar/%s.csv" % sym), rows), splits.get(sym, []))
+                flag_jumps(sym, merged)
+                wcsv(out, "hist/ar/%s.csv" % sym, merged, ["date", "o", "h", "l", "c", "v"])
                 pool = set(q.get("ar_bonds") or {}) | set(q.get("ar_corp") or {}) | set(uni["ar_bonds"])
                 meta[sym] = {"kind": kind, "ccy": "USD" if (kind == "bonds" and usd_species(sym, pool)) else "ARS",
                              "src": "data912 /historical/%s" % kind}
@@ -627,6 +666,7 @@ def main():
     wjson(out, "manifest.json", {"generated_at": STAMP, "mode": a.mode, "ok": ok, "failed": len(real) - ok,
                                  "failed_sources": sorted(k for k, v in real.items() if not v.get("ok")),
                                  "no_history_in_source": [k.split(":", 1)[1] for k in nohist],
+                                 "suspect_splits": SUSPECT if a.mode == "full" else prev_manifest.get("suspect_splits", []),
                                  "last_full": STAMP if a.mode == "full" else prev_manifest.get("last_full"),
                                  "sources": srcs})
     log("modo %s: %d fuentes ok, %d fallidas" % (a.mode, ok, len(real) - ok))

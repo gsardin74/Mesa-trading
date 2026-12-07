@@ -190,5 +190,22 @@
    "region": "AR",
    "url": "https://news.google.com/rss/search?q=Caputo+OR+%22Tesoro%22+licitaci%C3%B3n+OR+reservas+BCRA+OR+inflaci%C3%B3n+INDEC+when:2d&hl=es-419&gl=AR&ceid=AR:es-419"
   }
- ]
+ ],
+ "corporate_actions": {
+  "_doc": "Splits de BYMA que data912 no ajusta. [fecha del primer precio post-split, ratio]. El ajuste es idempotente: sólo se aplica si el salto sigue en la serie. Agregar acá lo que manifest.suspect_splits marque, verificado con BYMA o el emisor.",
+  "splits": {
+   "YPFD": [
+    [
+     "2026-08-03",
+     10
+    ]
+   ],
+   "MIRG": [
+    [
+     "2026-08-03",
+     10
+    ]
+   ]
+  }
+ }
 }
