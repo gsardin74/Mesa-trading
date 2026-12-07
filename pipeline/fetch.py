@@ -861,16 +861,16 @@ def main():
                           "from_high_52w_pct", "rs_3m_pct", "rel_volume", "support", "resistance", "setups", "book_imbalance")
                 summ = {}
                 for k in keys:
-                    a = tech["instruments"].get(k)
-                    if a and "error" not in a:
-                        e = {f: a.get(f) for f in fields if a.get(f) not in (None, [], {})}
-                        if (a.get("avwap") or {}).get("ytd"):
-                            e["avwap_ytd_vs_pct"] = a["avwap"]["ytd"]["vs_pct"]
-                        if a.get("vprofile_60d"):
-                            e["vprofile_pos"] = a["vprofile_60d"]["pos"]
-                        if a.get("orderflow"):
-                            e["taker_buy_ratio_7d"] = a["orderflow"].get("taker_buy_ratio_7d")
-                            e["orderflow_divergence"] = a["orderflow"].get("divergence")
+                    ti = tech["instruments"].get(k)
+                    if ti and "error" not in ti:
+                        e = {f: ti.get(f) for f in fields if ti.get(f) not in (None, [], {})}
+                        if (ti.get("avwap") or {}).get("ytd"):
+                            e["avwap_ytd_vs_pct"] = ti["avwap"]["ytd"]["vs_pct"]
+                        if ti.get("vprofile_60d"):
+                            e["vprofile_pos"] = ti["vprofile_60d"]["pos"]
+                        if ti.get("orderflow"):
+                            e["taker_buy_ratio_7d"] = ti["orderflow"].get("taker_buy_ratio_7d")
+                            e["orderflow_divergence"] = ti["orderflow"].get("divergence")
                         summ[k] = e
                 wjson(out, "quotes/technicals_summary.json", {"asof": STAMP, "items": summ})
         # archivo diario de cierres de todo BYMA (sesión de hoy si es día hábil)
