@@ -55,7 +55,8 @@
   "max_open_risk": 0.1,
   "liquidity_frac": 0.1,
   "min_rr": 1.5,
-  "max_margin": 0.3
+  "max_margin": 0.3,
+  "max_systematic_notional": 1.5
  },
  "regimes": {
   "RISK-ON": {
@@ -192,7 +193,8 @@
   "ar_options_directional": "time",
   "macro_event": "time",
   "hedge": "time",
-  "gold_hedge": "time"
+  "gold_hedge": "time",
+  "systematic_core": "time"
  },
  "families": {
   "tendencia": [

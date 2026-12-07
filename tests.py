@@ -208,6 +208,22 @@ n2 = run("carry", "--inputs", w("n2.json", dict(v3b, fx_chg_20d=0.01, exp_deval_
 assert n2["on"] and abs(n2["hurdle_monthly"] - (0.019 / 4.7 + 0.0025)) < 1e-5, n2
 n3 = run("carry", "--inputs", w("n3.json", dict(v3b, fx_chg_20d=0.01, exp_deval_ref=0.012, exp_deval_market=0.025)), "--params", P)
 assert not n3["on"] and n3["spread_market"] < 0, n3  # rinde menos que la devaluación que descuenta el mercado: no
+# O. núcleo sistemático: orden por nocional, sin stop, fuera de los topes de los satélites
+st0 = {"nav_usd": 10000, "cash_usd": 10000, "regime": "NEUTRAL", "positions": [], "pending_orders": [], "exposures_pct": {}, "gross_pct": 0, "mep": 1600}
+core = {"id": "20261209-CIO-01", "head": "CIO", "sleeve": "systematic", "strategy_tag": "systematic_core", "instrument": "US500", "asset_class": "cfd",
+        "venue": "Exness", "margin_class": "index_us", "direction": "long", "ccy": "USD", "entry": {"type": "MKT", "price": 6800}, "multiplier": 1, "lot": 0.01,
+        "rule_signal": {"strategy_id": "lrs_v1", "signal": 0.75}, "target_notional_pct": 75}
+o1 = run("size", "--state", w("o_st.json", st0), "--idea", w("o_core.json", core), "--params", P, "--regime", "NEUTRAL")
+assert o1["ok"] and abs(o1["notional_pct"] - 75) < 0.5 and o1["binding_constraint"] == "nocional_objetivo", o1
+st1 = dict(st0, pending_orders=[dict(core, qty=o1["qty"], price=6800)])
+o2 = run("size", "--state", w("o_st1.json", st1), "--idea", w("o_core2.json", dict(core, id="20261209-CIO-02", instrument="USTEC", entry={"type": "MKT", "price": 24000})), "--params", P, "--regime", "NEUTRAL")
+assert o2["ok"] and abs(o2["notional_pct"] - 75) < 2.5, o2
+o3 = run("size", "--state", w("o_st2.json", dict(st1, pending_orders=st1["pending_orders"] + [dict(core, instrument="USTEC", qty=o2["qty"], price=24000)])),
+         "--idea", w("o_core3.json", dict(core, id="20261209-CIO-03", instrument="US30")), "--params", P, "--regime", "NEUTRAL")
+assert o3["binding_constraint"] == "tope_nucleo" and o3["qty"] < 0.01 + 1e-9, o3  # el tope de 150% ya está usado
+bad = run("validate", "--idea", w("o_bad.json", dict(core, rule_signal=None)), "--params", P)
+assert not bad["ok"], bad
+print("O ok: núcleo sistemático %s%% + %s%% del NAV, tope de 150%% respetado" % (o1["notional_pct"], o2["notional_pct"]))
 print("N ok: carry_v3 freno cambiario, mínimo %.4f, control de mercado" % n2["hurdle_monthly"])
 print("M ok: carry_v2 tasa real %s / fija %s / CER %s / sin dato %s" % (m1["real_rate_monthly"], m2["breakeven_infl_monthly"], m3["choice"], m4["warnings"][0][:30]))
 ind = run("indicators", "--closes", w("cl.json", hist["SPY"]), "--freq", "weekly")
@@ -294,4 +310,4 @@ o4 = stepL(dict(ordL, stop=97.0), [{"date": "2026-12-07", "o": 101, "h": 102, "l
 r4 = [(l["reason"], round(l["px"], 4)) for l in o4["ledger"]]
 assert r4 == [("entry", 100.0), ("stop", round(97 * (1 - slipL), 4))], r4
 print("L ok: OHLC -> límite tocado, gap a favor, T1/T2 parciales y stop el mismo día:", r1, r2, r3, r4)
-print("TODOS LOS TESTS OK (incl. K, L, M y N)")
+print("TODOS LOS TESTS OK (incl. K, L, M, N y O)")

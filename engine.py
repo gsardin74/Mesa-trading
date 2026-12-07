@@ -676,6 +676,8 @@ def mark_and_metrics(st, p, px, asof, out):
     st["crypto_pct"], st["option_premium_pct"], st["margin_used_pct"] = pct(crypto), pct(opt_prem), pct(margin)
     sl = {k: {"pct": pct(expo["by_sleeve"].get(k, 0.0)), "range": reg["sleeves"][k]} for k in ("core", "tactical", "opportunistic")}
     sl["cash"] = {"pct": pct(max(0.0, st["cash_usd"])), "range": reg["sleeves"]["cash"]}
+    if expo["by_sleeve"].get("systematic"):
+        sl["systematic"] = {"pct": pct(expo["by_sleeve"]["systematic"]), "range": [0, p.d["limits"].get("max_systematic_notional", 1.5) * 100], "nota": "nocional del núcleo por regla"}
     st["sleeves"] = sl
     st["gross_cap_pct"] = reg["gross"]
     act = [b["name"] for b in p.d["breakers"] if st["dd_pct"] <= b["dd"]]
@@ -737,13 +739,15 @@ def cmd_step(a):
 
 # ---------------- validación de ideas (charter secciones 6, 8 y 9) ----------------
 ASSET_CLASSES = {"stock_ar", "cedear", "bond", "on", "letra", "option", "cfd", "fx_cfd", "crypto"}
-SLEEVES = {"core", "tactical", "opportunistic"}
+SLEEVES = {"core", "tactical", "opportunistic", "systematic"}
 
 
 def validate_idea(p, idea, prices=None):
     """Errores (bloquean) y advertencias de una idea antes de registrarla o dimensionarla."""
     E, W, C = [], [], {}
     g = idea.get
+    if g("sleeve") == "systematic":
+        return validate_systematic(p, idea, prices)
     for f in ("id", "head", "sleeve", "strategy_tag", "venue", "instrument", "asset_class", "direction", "entry",
               "stop", "targets", "conviction", "ccy", "thesis", "invalidation"):
         if g(f) in (None, "", []):
@@ -859,6 +863,38 @@ def validate_idea(p, idea, prices=None):
     return {"ok": not E, "errors": E, "warnings": W, "computed": C}
 
 
+def validate_systematic(p, idea, prices=None):
+    """Orden del núcleo sistemático: la entrada y la salida las decide la regla pre-registrada (rule_signal), no un stop."""
+    E, W, C = [], [], {}
+    g = idea.get
+    for f in ("id", "head", "instrument", "asset_class", "venue", "direction", "ccy", "rule_signal", "target_notional_pct"):
+        if g(f) in (None, "", []):
+            E.append("falta el campo %s" % f)
+    rs = g("rule_signal") or {}
+    if g("rule_signal") and not rs.get("strategy_id"):
+        E.append("rule_signal sin strategy_id")
+    if g("asset_class") not in DERIV:
+        E.append("el núcleo sistemático se opera con CFDs (asset_class cfd)")
+    vns = p.d.get("venues") or {}
+    if g("venue") not in vns:
+        E.append("venue desconocido: %s" % g("venue"))
+    try:
+        t = float(g("target_notional_pct"))
+        if not 0 < t <= p.d["limits"].get("max_systematic_notional", 1.5) * 100 + EPS:
+            E.append("target_notional_pct fuera de rango (0 a %s)" % (p.d["limits"].get("max_systematic_notional", 1.5) * 100))
+    except (TypeError, ValueError):
+        E.append("target_notional_pct tiene que ser un número")
+    if not g("margin_class"):
+        W.append("CFD sin margin_class")
+    if prices is not None:
+        d, last, src = prices.last(g("instrument"), idea)
+        if last:
+            C.update(last_px=last, last_date=str(d))
+        else:
+            W.append("sin precio de referencia para %s" % g("instrument"))
+    return {"ok": not E, "errors": E, "warnings": W, "computed": C}
+
+
 def cmd_validate(a):
     p = Params(jload(a.params))
     idea = jload(a.idea)
@@ -904,6 +940,34 @@ def cmd_size(a):
 
     def chk(name, value, limit, ok, hard=True):
         checks.append({"name": name, "value": rnd(value, 4) if isinstance(value, float) else value, "limit": limit, "ok": bool(ok), "hard": hard})
+
+    sys_now = (exposures(st).get("by_sleeve") or {}).get("systematic", 0) or 0  # % del NAV ya en el núcleo
+    for o in st.get("pending_orders", []):
+        if o.get("sleeve") == "systematic" and not o.get("action"):
+            try:
+                sys_now += float(o["qty"]) * float(o.get("price") or o.get("ref_px")) * float(o.get("multiplier", 1)) * fxu(o.get("ccy", "USD"), mep) / nav * 100
+            except (TypeError, ValueError, KeyError):
+                warns.append("orden del núcleo sin precio de referencia")
+    if sleeve == "systematic":
+        max_sys = p.d["limits"].get("max_systematic_notional", 1.5)
+        tgt = float(idea.get("target_notional_pct") or 0) / 100.0
+        caps["nocional_objetivo"] = tgt * nav / unit
+        caps["tope_nucleo"] = max(0.0, max_sys * nav - sys_now / 100.0 * nav) / unit
+        mr = p.margin_rate(venue, ac, idea.get("margin_class"))
+        L_ = p.d["limits"]
+        caps["margen"] = max(0.0, L_.get("max_margin", 0.30) * nav - (st.get("margin_used_pct") or 0) / 100.0 * nav) / (unit * mr) if mr else float("inf")
+        binding = min(caps, key=caps.get)
+        qty = floor_lot(max(0.0, caps[binding]), lot)
+        chk("cantidad_minima", qty, ">= lote %s" % lot, qty >= lot - EPS)
+        chk("veto_risk", idea.get("id"), "sin veto", not any(v in vetoes for v in (idea.get("id"), idea["instrument"])))
+        val = validate_idea(p, idea, Prices(jload(a.prices)) if getattr(a, "prices", None) else None)
+        chk("validacion", len(val["errors"]), "0 errores: " + " | ".join(val["errors"])[:400] if val["errors"] else "0 errores", val["ok"])
+        warns.extend(val["warnings"])
+        jdump({"engine_version": ENGINE_VERSION, "ok": all(c["ok"] for c in checks if c["hard"]), "qty": qty, "binding_constraint": binding,
+               "notional_usd": rnd(qty * unit), "notional_pct": rnd(qty * unit / nav * 100, 2), "risk_usd": None, "risk_pct": None,
+               "rt_cost_pct": rnd(rt * 100, 3), "exit_policy": "regla", "family": "sistematico", "regime": reg_name,
+               "checks": checks, "caps_qty": {k: rnd(v, 4) for k, v in caps.items()}, "warnings": warns}, a.out)
+        return
 
     lo, hi = p.d["risk_per_idea"].get(sleeve, p.d["risk_per_idea"]["tactical"])
     target_risk = (lo + hi) / 2.0
@@ -962,7 +1026,7 @@ def cmd_size(a):
         caps["cripto"] = max(0.0, L["max_crypto"] * nav - (st.get("crypto_pct") or 0) / 100.0 * nav) / unit
     if ac == "option" and s > 0:
         caps["prima_opciones"] = max(0.0, L["max_option_premium"] * nav - (st.get("option_premium_pct") or 0) / 100.0 * nav) / unit
-    caps["exposicion_bruta"] = max(0.0, gross_cap / 100.0 * nav - (st.get("gross_pct") or 0) / 100.0 * nav) / unit
+    caps["exposicion_bruta"] = max(0.0, gross_cap / 100.0 * nav - ((st.get("gross_pct") or 0) - sys_now) / 100.0 * nav) / unit
     sl_hi = reg["sleeves"].get(sleeve, [0, 100])[1]
     caps["rango_sleeve"] = max(0.0, sl_hi / 100.0 * nav - (ex.get("by_sleeve", {}).get(sleeve, 0) or 0) / 100.0 * nav) / unit
     if idea.get("adv_usd"):
@@ -1016,7 +1080,9 @@ def cmd_check(a):
                      "status": "breach" if util > 100 else "warn" if util >= 80 else "ok"})
 
     row("riesgo_abierto_total_pct", st.get("open_risk_pct"), L["max_open_risk"] * 100)
-    row("exposicion_bruta_pct", st.get("gross_pct"), reg["gross"])
+    sysp = (ex.get("by_sleeve") or {}).get("systematic") or 0
+    row("exposicion_bruta_satelites_pct", (st.get("gross_pct") or 0) - sysp, reg["gross"])
+    row("nucleo_sistematico_pct", sysp, L.get("max_systematic_notional", 1.5) * 100)
     row("riesgo_argentina_pct", ex.get("by_country", {}).get("AR"), L["max_country_ar"] * 100)
     row("cripto_pct", st.get("crypto_pct"), L["max_crypto"] * 100)
     row("prima_opciones_pct", st.get("option_premium_pct"), L["max_option_premium"] * 100)
