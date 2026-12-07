@@ -293,7 +293,7 @@ BCRA_WANT = [
     ("cer", r"coeficiente de estabilizacion|\bcer\b"),
     ("uva", r"unidad de valor adquisitivo|\buva\b"),
     ("infl_mensual", r"inflacion mensual"),
-    ("infl_esperada_12m", r"inflacion esperada|expectativas? de inflacion|relevamiento de expectativas|proximos 12 meses"),
+    ("infl_esperada_12m", r"mediana.*proximos 12 meses.*precios|inflacion esperada|expectativas? de inflacion"),
     ("base_monetaria", r"^base monetaria"),
 ]
 
@@ -333,7 +333,8 @@ def bcra_pick(by_ver):
     out = {}
     for key, rx in BCRA_WANT:
         for ver, rows in by_ver.items():
-            cand = [r for r in rows if re.search(rx, _norm(r.get("descripcion"))) and not any(w in _norm(r.get("descripcion")) for w in BCRA_SKIP)]
+            skip = ("margen",) if key == "infl_esperada_12m" else BCRA_SKIP  # la del REM es una "variación interanual"
+            cand = [r for r in rows if re.search(rx, _norm(r.get("descripcion"))) and not any(w in _norm(r.get("descripcion")) for w in skip)]
             if cand:
                 r = min(cand, key=lambda r: int(r.get("idVariable", 9999)))
                 out[key] = {"id": r["idVariable"], "ver": ver, "descripcion": r.get("descripcion"), "categoria": r.get("categoria")}
@@ -529,6 +530,8 @@ def build_latest(out, q, extra):
     for key, name, unit in (("a3500", "A3500", None), ("tamar", "TAMAR", "% TNA"), ("badlar", "BADLAR", "% TNA"), ("tasa_politica", "TASA_POLITICA", "% TNA"),
                             ("reservas", "RESERVAS_BCRA", "USD mm"), ("cer", "CER", None), ("infl_esperada_12m", "INFL_ESPERADA_12M", "%")):
         ser = rcsv(out, "hist/bcra/%s.csv" % key)
+        if ser and ser[-1]["date"] < (TODAY - dt.timedelta(days=62 if key == "infl_esperada_12m" else 45)).isoformat():
+            ser = None  # serie discontinuada o vieja (p. ej. la tasa de política, sin datos desde jul-2025)
         if ser:
             a = float(ser[-1]["v"])
             ch = (a / float(ser[-2]["v"]) - 1) * 100 if len(ser) > 1 and float(ser[-2]["v"]) else None
