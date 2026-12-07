@@ -374,7 +374,7 @@ def ad_feriados():
 
 
 # ---------------- calendario económico de EE.UU. (BLS y BEA, archivos ICS públicos) ----------------
-CAL_ICS = {"BLS": "https://www.bls.gov/schedule/news_release/bls.ics"}
+CAL_ICS = {}  # BLS bloquea pedidos automáticos (403 desde GitHub Actions, 7-dic-2026); falta una fuente: ver feedback/MAC_20261207_1
 
 
 def ics_events(url, days=45):
