@@ -258,7 +258,10 @@
   "carry": {
    "min_spread_monthly": 0.005,
    "max_rp_change_bp": 150,
-   "asset_class": "letra"
+   "asset_class": "letra",
+   "min_real_rate_monthly": 0.0,
+   "infl_margin_monthly": 0.001,
+   "cer_asset_class": "bond"
   }
  },
  "vat": 0.21,

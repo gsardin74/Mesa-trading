@@ -281,6 +281,86 @@ def ad_series(path):
     return [{"date": r["fecha"][:10], "v": r["valor"]} for r in rows if r.get("valor") is not None][-800:]
 
 
+# ---------------- BCRA (API de estadísticas) ----------------
+BCRA = "https://api.bcra.gob.ar/estadisticas"
+# clave -> regex sobre la descripción normalizada (minúsculas, sin acentos); se elige el id más bajo que coincide
+BCRA_WANT = [
+    ("reservas", r"reservas internacionales"),
+    ("a3500", r"tipo de cambio mayorista|a ?3500"),
+    ("tasa_politica", r"tasa de politica monetaria"),
+    ("badlar", r"badlar.*privad"),
+    ("tamar", r"tamar.*privad"),
+    ("cer", r"coeficiente de estabilizacion|\bcer\b"),
+    ("uva", r"unidad de valor adquisitivo|\buva\b"),
+    ("infl_mensual", r"inflacion mensual"),
+    ("infl_esperada_12m", r"inflacion esperada|proximos 12 meses"),
+    ("base_monetaria", r"^base monetaria"),
+]
+
+
+def _norm(t):
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFD", (t or "").lower()) if unicodedata.category(c) != "Mn")
+
+
+def bcra_vars():
+    last = None
+    for ver in ("v4.0", "v3.0"):
+        try:
+            j = get_json("%s/%s/monetarias" % (BCRA, ver), headers=UA_PLAIN, timeout=40)
+            rows = j.get("results") or []
+            if rows:
+                return ver, rows
+        except Exception as e:  # noqa: BLE001
+            last = e
+    raise last or RuntimeError("sin variables")
+
+
+def bcra_pick(rows):
+    out = {}
+    for key, rx in BCRA_WANT:
+        cand = [r for r in rows if re.search(rx, _norm(r.get("descripcion"))) and "variacion" not in _norm(r.get("descripcion"))]
+        if cand:
+            r = min(cand, key=lambda r: int(r.get("idVariable", 9999)))
+            out[key] = {"id": r["idVariable"], "descripcion": r.get("descripcion"), "categoria": r.get("categoria")}
+    return out
+
+
+def bcra_series(ver, vid, days=900):
+    d0 = (TODAY - dt.timedelta(days=days)).isoformat()
+    j = get_json("%s/%s/monetarias/%s?desde=%s&hasta=%s&limit=3000" % (BCRA, ver, vid, d0, TODAY.isoformat()), headers=UA_PLAIN, timeout=40)
+    res = j.get("results") or []
+    if res and isinstance(res[0], dict) and "detalle" in res[0]:  # v4: [{idVariable, detalle: [{fecha, valor}]}]
+        res = res[0]["detalle"]
+    rows = [{"date": str(r["fecha"])[:10], "v": r["valor"]} for r in res if r.get("valor") is not None]
+    rows.sort(key=lambda r: r["date"])
+    if not rows:
+        raise RuntimeError("serie vacía")
+    return rows
+
+
+# ---------------- cripto (Binance, datos públicos de mercado) ----------------
+def binance_daily(symbol, start="2017-08-17"):
+    """Velas diarias de Binance spot desde start (data-api.binance.vision, sólo datos de mercado)."""
+    t = int(dt.datetime.fromisoformat(start).replace(tzinfo=dt.timezone.utc).timestamp() * 1000)
+    out = []
+    while True:
+        j = get_json("https://data-api.binance.vision/api/v3/klines?symbol=%s&interval=1d&startTime=%d&limit=1000" % (symbol, t), headers=UA_PLAIN, timeout=40)
+        if not j:
+            break
+        for k in j:
+            d = dt.datetime.fromtimestamp(k[0] / 1000, dt.timezone.utc).date()
+            if d < TODAY:  # sólo velas cerradas
+                out.append({"date": d.isoformat(), "o": float(k[1]), "h": float(k[2]), "l": float(k[3]), "c": float(k[4]), "v": float(k[5])})
+        if len(j) < 1000:
+            break
+        t = j[-1][0] + 86400000
+        time.sleep(0.2)
+    if len(out) < 300:
+        raise RuntimeError("historia corta: %d velas" % len(out))
+    return out
+
+
 # ---------------- cripto (Kraken) ----------------
 def kraken_ohlc(pair):
     since = int((NOW - dt.timedelta(days=715)).timestamp())
@@ -431,6 +511,13 @@ def build_latest(out, q, extra):
     infa = rcsv(out, "hist/inflacion_interanual.csv")
     if infa:
         put("INFLACION_INTERANUAL", float(infa[-1]["v"]), None, None, "argentinadatos (INDEC)", infa[-1]["date"], "%")
+    for key, name, unit in (("a3500", "A3500", None), ("tamar", "TAMAR", "% TNA"), ("badlar", "BADLAR", "% TNA"), ("tasa_politica", "TASA_POLITICA", "% TNA"),
+                            ("reservas", "RESERVAS_BCRA", "USD mm"), ("cer", "CER", None), ("infl_esperada_12m", "INFL_ESPERADA_12M", "%")):
+        ser = rcsv(out, "hist/bcra/%s.csv" % key)
+        if ser:
+            a = float(ser[-1]["v"])
+            ch = (a / float(ser[-2]["v"]) - 1) * 100 if len(ser) > 1 and float(ser[-2]["v"]) else None
+            put(name, a, ch, "ARS" if name == "A3500" else None, "BCRA API", ser[-1]["date"], unit)
     b = (q or {}).get("ar_bonds") or {}
     for sym in ("AL30D", "GD30D", "GD35D", "GD41D", "AE38D", "GD46D"):
         r = b.get(sym)
@@ -476,7 +563,7 @@ def engine_prices(out, q, latest, uni):
         meta = rjson(out, "hist/ar_meta.json", {}).get(sym, {})
         add(sym, rcsv(out, "hist/ar/" + f), meta.get("ccy", ccy), meta.get("src", "data912 OHLC"))
     for k in ("BTC", "ETH", "SOL"):
-        add(k, rcsv(out, "hist/crypto/%s.csv" % k), "USD", "kraken OHLC")
+        add(k, rcsv(out, "hist/crypto/%s.csv" % k), "USD", ((rjson(out, "hist/crypto_meta.json", {}) or {}).get(k) or {}).get("src", "Kraken OHLC"))
     # cierres diarios archivados (sin OHLC) para todo lo demás de BYMA
     arch_dir = os.path.join(out, "closes")
     files = sorted(os.listdir(arch_dir))[-15:] if os.path.isdir(arch_dir) else []
@@ -628,11 +715,33 @@ def main():
             r = source("ad_" + name, ad_series, path)
             if r:
                 wcsv(out, "hist/%s.csv" % name, r[-60:], ["date", "v"])
-        # cripto OHLC
+        # BCRA: reservas, A3500, tasas, CER, UVA, inflación esperada (REM)
+        bv = source("bcra_vars", bcra_vars)
+        if bv:
+            ver, rows = bv
+            picked = bcra_pick(rows)
+            for key, info in picked.items():
+                ser = source("bcra:" + key, bcra_series, ver, info["id"])
+                if ser:
+                    wcsv(out, "hist/bcra/%s.csv" % key, ser, ["date", "v"])
+                    info.update({"last_date": ser[-1]["date"], "last": ser[-1]["v"], "file": "hist/bcra/%s.csv" % key})
+            wjson(out, "hist/bcra/_vars.json", {"api": "%s/%s" % (BCRA, ver), "asof": STAMP, "vars": picked,
+                                               "missing": [k for k, _ in BCRA_WANT if k not in picked]})
+        # cripto OHLC: Binance (el venue que operamos, historia desde 2017); Kraken si Binance falla
+        cmeta = rjson(out, "hist/crypto_meta.json", {}) or {}
         for k, pair in uni["crypto"].items():
+            rows = source("binance_daily:" + k, binance_daily, k + "USDT")
+            if rows:
+                wcsv(out, "hist/crypto/%s.csv" % k, rows, ["date", "o", "h", "l", "c", "v"])
+                cmeta[k] = {"src": "Binance spot %sUSDT (data-api.binance.vision)" % k, "from": rows[0]["date"]}
+                continue
             rows = source("kraken_ohlc:" + k, kraken_ohlc, pair)
             if rows:
-                wcsv(out, "hist/crypto/%s.csv" % k, merge_hist(rcsv(out, "hist/crypto/%s.csv" % k), rows, 1500), ["date", "o", "h", "l", "c", "v"])
+                old_src = (cmeta.get(k) or {}).get("src", "")
+                base = rcsv(out, "hist/crypto/%s.csv" % k) if "Kraken" in old_src or not old_src else []
+                wcsv(out, "hist/crypto/%s.csv" % k, merge_hist(base, rows, 1500), ["date", "o", "h", "l", "c", "v"])
+                cmeta[k] = {"src": "Kraken %s" % pair, "from": None}
+        wjson(out, "hist/crypto_meta.json", cmeta)
         # archivo diario de cierres de todo BYMA (sesión de hoy si es día hábil)
         if TODAY.weekday() < 5 and q:
             px = {}

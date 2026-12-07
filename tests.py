@@ -189,6 +189,18 @@ print("H ok: shadow nav %s -> %s, costos %.2f, trades %d" % (bkS["nav_usd"], sh2
 ca = run("carry", "--inputs", w("ci.json", {"ticker": "S30J7", "tem_monthly": 0.022, "exp_deval_monthly": 0.01, "rp_change_4w_bp": 40}), "--params", P)
 assert ca["on"] and ca["weights"] == {"S30J7": 1.0}
 print("carry ok:", ca["spread_monthly"], ca["on"])
+# M. carry_v2: tasa real e inflación breakeven
+base = {"ticker": "S30J7", "tem_monthly": 0.022, "exp_deval_monthly": 0.01, "rp_change_4w_bp": 40}
+m1 = run("carry", "--inputs", w("m1.json", dict(base, exp_infl_monthly=0.025)), "--params", P)
+assert not m1["on"] and not m1["real_ok"] and m1["real_rate_monthly"] < 0, m1  # spread USD ok pero tasa real negativa: no carry
+m2 = run("carry", "--inputs", w("m2.json", dict(base, exp_infl_monthly=0.015, cer_ticker="TZXY7", cer_real_monthly=0.004)), "--params", P)
+assert m2["on"] and m2["choice"] == "fija" and m2["weights"] == {"S30J7": 1.0}, m2  # breakeven 1,79% > 1,5% + margen: fija
+m3 = run("carry", "--inputs", w("m3.json", dict(base, exp_infl_monthly=0.018, cer_ticker="TZXY7", cer_real_monthly=0.004)), "--params", P)
+assert m3["choice"] == "cer" and m3["weights"] == {"TZXY7": 1.0} and m3["on"], m3  # inflación esperada >= breakeven - margen: CER
+assert abs(m3["spread_monthly"] - ((1.004 * 1.018 - 1) - 0.01)) < 1e-5
+m4 = run("carry", "--inputs", w("m4.json", base), "--params", P)
+assert m4["on"] and m4["warnings"], m4  # sin inflación: regla en USD y advertencia
+print("M ok: carry_v2 tasa real %s / fija %s / CER %s / sin dato %s" % (m1["real_rate_monthly"], m2["breakeven_infl_monthly"], m3["choice"], m4["warnings"][0][:30]))
 ind = run("indicators", "--closes", w("cl.json", hist["SPY"]), "--freq", "weekly")
 print("indicators ok:", {k: ind[k] for k in ("n_obs", "sma_long", "mom_12_1", "vol_ann", "trend_on")})
 print("TODOS LOS TESTS OK")
@@ -273,4 +285,4 @@ o4 = stepL(dict(ordL, stop=97.0), [{"date": "2026-12-07", "o": 101, "h": 102, "l
 r4 = [(l["reason"], round(l["px"], 4)) for l in o4["ledger"]]
 assert r4 == [("entry", 100.0), ("stop", round(97 * (1 - slipL), 4))], r4
 print("L ok: OHLC -> límite tocado, gap a favor, T1/T2 parciales y stop el mismo día:", r1, r2, r3, r4)
-print("TODOS LOS TESTS OK (incl. K y L)")
+print("TODOS LOS TESTS OK (incl. K, L y M)")

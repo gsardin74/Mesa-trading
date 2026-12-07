@@ -25,7 +25,7 @@ Convenciones:
 import argparse, json, math, copy, sys
 import datetime as dt
 
-ENGINE_VERSION = "1.2"
+ENGINE_VERSION = "1.3"
 DERIV = {"cfd", "fx_cfd"}
 EPS = 1e-9
 
@@ -1125,16 +1125,48 @@ def cmd_trend(a):
 
 
 def cmd_carry(a):
+    """Carry en pesos, regla carry_v2: spread en USD + tasa real ex-ante + elección fija/CER por inflación breakeven."""
     p = Params(jload(a.params))
     cfg = p.d["shadow"]["carry"]
     i = jload(a.inputs)
-    spread = float(i["tem_monthly"]) - float(i["exp_deval_monthly"])
+    warn = []
+    tem = float(i["tem_monthly"])
+    dev = float(i["exp_deval_monthly"])
     rp_ok = float(i.get("rp_change_4w_bp") or 0) <= cfg["max_rp_change_bp"]
-    on = spread >= cfg["min_spread_monthly"] and rp_ok
-    w = {i["ticker"]: 1.0} if on else {}
+    infl = i.get("exp_infl_monthly")
+    infl = float(infl) if infl not in (None, "") else None
+    cer_real = i.get("cer_real_monthly")
+    cer_real = float(cer_real) if cer_real not in (None, "") else None
+    cer_tk = i.get("cer_ticker")
+    min_real = cfg.get("min_real_rate_monthly", 0.0)
+    margin = cfg.get("infl_margin_monthly", 0.001)
+    # 1) tasa fija: carry en USD y tasa real
+    spread_fija = tem - dev
+    real = (1 + tem) / (1 + infl) - 1 if infl is not None else None
+    # 2) CER: inflación breakeven y retorno nominal esperado del CER con la inflación esperada
+    be = (1 + tem) / (1 + cer_real) - 1 if cer_real is not None else None
+    cer_nominal = (1 + cer_real) * (1 + infl) - 1 if (cer_real is not None and infl is not None) else None
+    spread_cer = cer_nominal - dev if cer_nominal is not None else None
+    choice, tk, spread = "fija", i["ticker"], spread_fija
+    if be is not None and infl is not None and cer_tk and infl > be - margin:
+        choice, tk, spread = "cer", cer_tk, spread_cer  # la inflación esperada se come el premio de la tasa fija: CER protege
+    if infl is None:
+        warn.append("sin inflación esperada: no se evalúa la tasa real ni la elección fija/CER")
+    elif cer_real is None or not cer_tk:
+        warn.append("sin bono CER comparable: se evalúa sólo la tasa fija")
+    real_ok = True if real is None else real >= min_real
+    on = spread >= cfg["min_spread_monthly"] and rp_ok and real_ok
+    w = {tk: 1.0} if on else {}
     meta = {i["ticker"]: {"asset_class": cfg["asset_class"], "ccy": "ARS", "multiplier": float(i.get("multiplier", 0.01))}}
-    jdump({"engine_version": ENGINE_VERSION, "rule": "carry si TEM - devaluación esperada >= %.2f%% mensual y riesgo país no sube > %s pb en 4 semanas" % (cfg["min_spread_monthly"] * 100, cfg["max_rp_change_bp"]),
-           "spread_monthly": rnd(spread, 5), "rp_ok": rp_ok, "on": on, "weights": w, "cash_weight": 0.0 if on else 1.0, "meta": meta}, a.out)
+    if cer_tk:
+        meta[cer_tk] = {"asset_class": cfg.get("cer_asset_class", "bond"), "ccy": "ARS", "multiplier": float(i.get("cer_multiplier", 0.01))}
+    rule = ("carry_v2: en pesos si el spread en USD (rendimiento esperado - devaluación esperada) >= %.2f%% mensual, la tasa real ex-ante >= %.2f%% mensual "
+            "y el riesgo país no sube > %s pb en 4 semanas; fija salvo que la inflación esperada supere la breakeven fija/CER menos %.2f%%, en cuyo caso CER"
+            % (cfg["min_spread_monthly"] * 100, min_real * 100, cfg["max_rp_change_bp"], margin * 100))
+    jdump({"engine_version": ENGINE_VERSION, "rule_version": "carry_v2", "rule": rule,
+           "spread_monthly": rnd(spread, 5), "spread_usd_fija": rnd(spread_fija, 5), "spread_usd_cer": rnd(spread_cer, 5),
+           "real_rate_monthly": rnd(real, 5), "real_ok": real_ok, "breakeven_infl_monthly": rnd(be, 5), "exp_infl_monthly": infl,
+           "choice": choice, "rp_ok": rp_ok, "on": on, "weights": w, "cash_weight": 0.0 if on else 1.0, "meta": meta, "warnings": warn}, a.out)
 
 
 def cmd_shadow(a):
