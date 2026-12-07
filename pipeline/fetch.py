@@ -287,13 +287,13 @@ BCRA = "https://api.bcra.gob.ar/estadisticas"
 BCRA_WANT = [
     ("reservas", r"reservas internacionales"),
     ("a3500", r"tipo de cambio mayorista|a ?3500"),
-    ("tasa_politica", r"tasa de politica monetaria"),
+    ("tasa_politica", r"tasas? de (interes de )?politica monetaria"),
     ("badlar", r"badlar.*privad"),
     ("tamar", r"tamar.*privad"),
     ("cer", r"coeficiente de estabilizacion|\bcer\b"),
     ("uva", r"unidad de valor adquisitivo|\buva\b"),
     ("infl_mensual", r"inflacion mensual"),
-    ("infl_esperada_12m", r"inflacion esperada|proximos 12 meses"),
+    ("infl_esperada_12m", r"inflacion esperada|expectativas? de inflacion|relevamiento de expectativas|proximos 12 meses"),
     ("base_monetaria", r"^base monetaria"),
 ]
 
@@ -308,8 +308,14 @@ def bcra_vars():
     out, last = {}, None
     for ver in ("v4.0", "v3.0"):
         try:
-            j = get_json("%s/%s/monetarias" % (BCRA, ver), headers=UA_PLAIN, timeout=40)
-            rows = j.get("results") or []
+            rows, off = [], 0
+            while off < 20000:  # la lista viene paginada (1000 por página)
+                j = get_json("%s/%s/monetarias?limit=1000&offset=%d" % (BCRA, ver, off), headers=UA_PLAIN, timeout=40)
+                page = j.get("results") or []
+                rows += page
+                if len(page) < 1000:
+                    break
+                off += len(page)
             if rows:
                 out[ver] = rows
         except Exception as e:  # noqa: BLE001
