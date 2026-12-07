@@ -295,6 +295,9 @@ BCRA_WANT = [
     ("infl_mensual", r"inflacion mensual"),
     ("infl_esperada_12m", r"mediana.*proximos 12 meses.*precios|inflacion esperada|expectativas? de inflacion"),
     ("base_monetaria", r"^base monetaria"),
+    ("banda_inferior", r"bandas cambiarias\. limite inferior"),
+    ("banda_superior", r"bandas cambiarias\. limite superior"),
+    ("pases_1d", r"tasa de interes por operaciones de pases entre terceros a 1 dia"),
 ]
 
 
@@ -353,6 +356,48 @@ def bcra_series(ver, vid, days=900):
     if not rows:
         raise RuntimeError("serie vacía")
     return rows
+
+
+def ad_feriados():
+    """Feriados nacionales de Argentina (año actual y siguiente), como fechas ISO."""
+    out = set()
+    for y in (TODAY.year, TODAY.year + 1):
+        for r in get_json(AD + "/feriados/%d" % y, timeout=40):
+            f = str(r.get("fecha", ""))
+            if len(f) >= 10 and f[:4].isdigit():
+                out.add(f[:10])
+            elif len(f) == 5:  # "MM-DD"
+                out.add("%d-%s" % (y, f))
+    if not out:
+        raise RuntimeError("sin feriados")
+    return sorted(out)
+
+
+# ---------------- calendario económico de EE.UU. (BLS y BEA, archivos ICS públicos) ----------------
+CAL_ICS = {"BLS": "https://www.bls.gov/schedule/news_release/bls.ics"}
+
+
+def ics_events(url, days=45):
+    raw = get(url, headers={"User-Agent": "Mozilla/5.0 (compatible; mesa-trading-data/1.0; +https://github.com/gsardin74/Mesa-trading)", "Accept": "text/calendar,*/*"}, timeout=40).decode("utf-8", "replace")
+    raw = re.sub(r"\r?\n[ \t]", "", raw)  # líneas continuadas
+    out = []
+    for ev in raw.split("BEGIN:VEVENT")[1:]:
+        f = {}
+        for line in ev.splitlines():
+            if ":" in line:
+                k, v = line.split(":", 1)
+                f[k.split(";")[0]] = v.strip()
+        ds = f.get("DTSTART", "")
+        try:
+            d = dt.datetime.strptime(ds[:15], "%Y%m%dT%H%M%S") if "T" in ds else dt.datetime.strptime(ds[:8], "%Y%m%d")
+        except ValueError:
+            continue
+        if TODAY - dt.timedelta(days=1) <= d.date() <= TODAY + dt.timedelta(days=days):
+            out.append({"date": d.date().isoformat(), "time_et": d.strftime("%H:%M") if "T" in ds else None,
+                        "event": html.unescape(f.get("SUMMARY", "")).replace("\\,", ",")})
+    if not out:
+        raise RuntimeError("sin eventos en la ventana")
+    return sorted(out, key=lambda e: (e["date"], e["time_et"] or ""))
 
 
 # ---------------- cripto (Binance, datos públicos de mercado) ----------------
@@ -528,7 +573,8 @@ def build_latest(out, q, extra):
     if infa:
         put("INFLACION_INTERANUAL", float(infa[-1]["v"]), None, None, "argentinadatos (INDEC)", infa[-1]["date"], "%")
     for key, name, unit in (("a3500", "A3500", None), ("tamar", "TAMAR", "% TNA"), ("badlar", "BADLAR", "% TNA"), ("tasa_politica", "TASA_POLITICA", "% TNA"),
-                            ("reservas", "RESERVAS_BCRA", "USD mm"), ("cer", "CER", None), ("infl_esperada_12m", "INFL_ESPERADA_12M", "%")):
+                            ("reservas", "RESERVAS_BCRA", "USD mm"), ("cer", "CER", None), ("infl_esperada_12m", "INFL_ESPERADA_12M", "%"),
+                            ("banda_inferior", "BANDA_INFERIOR", None), ("banda_superior", "BANDA_SUPERIOR", None), ("pases_1d", "PASES_1D", "% TNA")):
         ser = rcsv(out, "hist/bcra/%s.csv" % key)
         if ser and ser[-1]["date"] < (TODAY - dt.timedelta(days=62 if key == "infl_esperada_12m" else 45)).isoformat():
             ser = None  # serie discontinuada o vieja (p. ej. la tasa de política, sin datos desde jul-2025)
@@ -745,6 +791,29 @@ def main():
             wjson(out, "hist/bcra/_vars.json", {"api": BCRA, "versions": sorted(bv), "asof": STAMP, "vars": picked,
                                                "missing": [k for k, _ in BCRA_WANT if k not in picked],
                                                "all": {ver: [{"id": r.get("idVariable"), "descripcion": r.get("descripcion")} for r in rows] for ver, rows in bv.items()}})
+        # calendario de publicaciones de EE.UU. (hora del Este)
+        cal = []
+        for name, url in CAL_ICS.items():
+            ev = source("calendar:" + name, ics_events, url)
+            cal += [dict(e, source=name) for e in ev or []]
+        if cal:
+            wjson(out, "calendar_us.json", {"asof": STAMP, "tz": "America/New_York", "events": sorted(cal, key=lambda e: (e["date"], e["time_et"] or ""))})
+        # curvas argentinas: TIR y duración hard-dollar, TEM de Lecaps/Boncaps, tasa real CER y breakevens
+        try:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("ar_curves", os.path.join(os.path.dirname(os.path.abspath(__file__)), "ar_curves.py"))
+            arc = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(arc)
+            fer = source("ad_feriados", ad_feriados)
+            if fer:
+                wjson(out, "hist/feriados_ar.json", fer)
+            hol = (rjson(out, "hist/feriados_ar.json", None) or [])
+            curves = source("ar_curves", arc.build, q, rcsv(out, "hist/bcra/cer.csv"), TODAY, tuple(hol) if isinstance(hol, list) else ())
+            if curves:
+                curves["asof"] = STAMP
+                wjson(out, "quotes/ar_curves.json", curves)
+        except Exception as e:  # noqa: BLE001
+            MANIFEST["ar_curves"] = {"ok": False, "ts": STAMP, "error": repr(e)[:240]}
         # cripto OHLC: Binance (el venue que operamos, historia desde 2017); Kraken si Binance falla
         cmeta = rjson(out, "hist/crypto_meta.json", {}) or {}
         for k, pair in uni["crypto"].items():

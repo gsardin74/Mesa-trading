@@ -1,0 +1,4043 @@
+{
+ "_doc": "Maestro de instrumentos de renta fija argentina para la capa de datos. pesos: Lecaps/Boncaps (redemption = pago final por 100 VN) y Boncer (cer_base = CER de la fecha base, emisión − 10 hábiles). hard_dollar: flujos por 100 VN original [fecha, renta, amortización]. Sólo entran datos verificados por la fuente; agregar instrumentos nuevos con fuente (licitación o prospecto) y registrar la verificación.",
+ "updated": "2026-12-07",
+ "pesos": {
+  "T15E7": {
+   "family": "FIXED",
+   "kind": "BONCAP",
+   "maturity": "2027-01-15",
+   "issue_date": "2025-01-15",
+   "redemption": 161.103773,
+   "source": "cajoneras-soberanos (github.com/ffran03), verificado contra la calculadora de Docta, 2026-11-30",
+   "status": "verificado"
+  },
+  "S29E7": {
+   "family": "FIXED",
+   "kind": "LECAP",
+   "maturity": "2027-01-29",
+   "issue_date": "2026-07-31",
+   "redemption": 111.684903,
+   "source": "cajoneras-soberanos (github.com/ffran03), verificado contra la calculadora de Docta, 2026-11-30",
+   "status": "verificado"
+  },
+  "S26F7": {
+   "family": "FIXED",
+   "kind": "LECAP",
+   "maturity": "2027-02-26",
+   "issue_date": "2026-08-31",
+   "redemption": 108.36762,
+   "source": "cajoneras-soberanos (github.com/ffran03), verificado contra la calculadora de Docta, 2026-11-30",
+   "status": "verificado"
+  },
+  "T30A7": {
+   "family": "FIXED",
+   "kind": "BONCAP",
+   "maturity": "2027-04-30",
+   "issue_date": "2026-01-30",
+   "redemption": 157.3402,
+   "source": "cajoneras-soberanos (github.com/ffran03), verificado contra la calculadora de Docta, 2026-11-30",
+   "status": "verificado"
+  },
+  "T31Y7": {
+   "family": "FIXED",
+   "kind": "BONCAP",
+   "maturity": "2027-05-31",
+   "issue_date": "2026-03-31",
+   "redemption": 151.563,
+   "source": "cajoneras-soberanos (github.com/ffran03), verificado contra la calculadora de Docta, 2026-11-30",
+   "status": "verificado"
+  },
+  "T30J7": {
+   "family": "FIXED",
+   "kind": "BONCAP",
+   "maturity": "2027-06-30",
+   "issue_date": "2025-06-30",
+   "redemption": 156.037291,
+   "source": "cajoneras-soberanos (github.com/ffran03), verificado contra la calculadora de Docta, 2026-11-30",
+   "status": "verificado"
+  },
+  "TY30P": {
+   "family": "FIXED",
+   "kind": "BONTE",
+   "maturity": "2030-05-30",
+   "issue_date": "2025-05-30",
+   "source": "cajoneras-soberanos (github.com/ffran03), verificado contra la calculadora de Docta, 2026-11-30",
+   "status": "verificado"
+  },
+  "TZXD6": {
+   "family": "CER",
+   "kind": "BONCER",
+   "maturity": "2026-12-15",
+   "issue_date": "2024-03-15",
+   "cer_base": 271.04755550913,
+   "source": "cajoneras-soberanos (github.com/ffran03), verificado contra la calculadora de Docta, 2026-11-30",
+   "status": "verificado"
+  },
+  "TZX27": {
+   "family": "CER",
+   "kind": "BONCER",
+   "maturity": "2027-06-30",
+   "issue_date": "2024-03-15",
+   "cer_base": 200.38801458912,
+   "source": "cajoneras-soberanos (github.com/ffran03), verificado contra la calculadora de Docta, 2026-11-30",
+   "status": "verificado"
+  },
+  "TZXD7": {
+   "family": "CER",
+   "kind": "BONCER",
+   "maturity": "2027-12-15",
+   "issue_date": "2024-11-29",
+   "cer_base": 271.04755550913,
+   "source": "cajoneras-soberanos (github.com/ffran03), verificado contra la calculadora de Docta, 2026-11-30",
+   "status": "verificado"
+  },
+  "TZX28": {
+   "family": "CER",
+   "kind": "BONCER",
+   "maturity": "2028-06-30",
+   "issue_date": "2024-06-28",
+   "cer_base": 200.38801458912,
+   "source": "cajoneras-soberanos (github.com/ffran03), verificado contra la calculadora de Docta, 2026-11-30",
+   "status": "verificado"
+  },
+  "TX28": {
+   "family": "CER",
+   "kind": "BONCER",
+   "maturity": "2028-11-09",
+   "issue_date": "2020-11-09",
+   "cer_base": 22.54395108959,
+   "source": "cajoneras-soberanos (github.com/ffran03), verificado contra la calculadora de Docta, 2026-11-30",
+   "status": "verificado"
+  },
+  "DICP": {
+   "family": "CER",
+   "kind": "DISCOUNT",
+   "maturity": "2034-01-02",
+   "issue_date": "2003-12-31",
+   "cer_base": 1.45506393984,
+   "flows": [
+    {
+     "date": "2004-06-30",
+     "interest": 1.7660928769,
+     "amortization": 0.0
+    },
+    {
+     "date": "2004-12-31",
+     "interest": 1.7855004909,
+     "amortization": 0.0
+    },
+    {
+     "date": "2005-06-30",
+     "interest": 1.7563890699,
+     "amortization": 0.0
+    },
+    {
+     "date": "2006-01-02",
+     "interest": 1.804908105,
+     "amortization": 0.0
+    },
+    {
+     "date": "2006-06-30",
+     "interest": 1.7369814558,
+     "amortization": 0.0
+    },
+    {
+     "date": "2007-01-02",
+     "interest": 1.804908105,
+     "amortization": 0.0
+    },
+    {
+     "date": "2007-07-02",
+     "interest": 1.7563890699,
+     "amortization": 0.0
+    },
+    {
+     "date": "2008-01-02",
+     "interest": 1.7855004909,
+     "amortization": 0.0
+    },
+    {
+     "date": "2008-06-30",
+     "interest": 1.7466852629,
+     "amortization": 0.0
+    },
+    {
+     "date": "2008-12-31",
+     "interest": 1.7855004909,
+     "amortization": 0.0
+    },
+    {
+     "date": "2009-06-30",
+     "interest": 2.5558923382,
+     "amortization": 0.0
+    },
+    {
+     "date": "2009-12-31",
+     "interest": 2.5982551946,
+     "amortization": 0.0
+    },
+    {
+     "date": "2010-06-30",
+     "interest": 2.5558923382,
+     "amortization": 0.0
+    },
+    {
+     "date": "2011-01-03",
+     "interest": 2.640618051,
+     "amortization": 0.0
+    },
+    {
+     "date": "2011-06-30",
+     "interest": 2.5135294818,
+     "amortization": 0.0
+    },
+    {
+     "date": "2012-01-03",
+     "interest": 2.640618051,
+     "amortization": 0.0
+    },
+    {
+     "date": "2012-07-02",
+     "interest": 2.5558923382,
+     "amortization": 0.0
+    },
+    {
+     "date": "2012-12-31",
+     "interest": 2.5700132904,
+     "amortization": 0.0
+    },
+    {
+     "date": "2013-07-01",
+     "interest": 2.5700132904,
+     "amortization": 0.0
+    },
+    {
+     "date": "2014-01-02",
+     "interest": 2.6123761468,
+     "amortization": 0.0
+    },
+    {
+     "date": "2014-06-30",
+     "interest": 3.6296064112,
+     "amortization": 0.0
+    },
+    {
+     "date": "2015-01-02",
+     "interest": 3.7715463268,
+     "amortization": 0.0
+    },
+    {
+     "date": "2015-06-30",
+     "interest": 3.6296064112,
+     "amortization": 0.0
+    },
+    {
+     "date": "2015-12-31",
+     "interest": 3.7309920652,
+     "amortization": 0.0
+    },
+    {
+     "date": "2016-06-30",
+     "interest": 3.6904378036,
+     "amortization": 0.0
+    },
+    {
+     "date": "2017-01-02",
+     "interest": 3.7715463268,
+     "amortization": 0.0
+    },
+    {
+     "date": "2017-06-30",
+     "interest": 3.6296064112,
+     "amortization": 0.0
+    },
+    {
+     "date": "2018-01-02",
+     "interest": 3.7715463268,
+     "amortization": 0.0
+    },
+    {
+     "date": "2018-07-02",
+     "interest": 3.6701606728,
+     "amortization": 0.0
+    },
+    {
+     "date": "2019-01-02",
+     "interest": 3.7309920652,
+     "amortization": 0.0
+    },
+    {
+     "date": "2019-07-01",
+     "interest": 3.6498835421,
+     "amortization": 0.0
+    },
+    {
+     "date": "2020-01-02",
+     "interest": 3.7512691959,
+     "amortization": 0.0
+    },
+    {
+     "date": "2020-06-30",
+     "interest": 3.6498835421,
+     "amortization": 0.0
+    },
+    {
+     "date": "2021-01-04",
+     "interest": 3.8121005884,
+     "amortization": 0.0
+    },
+    {
+     "date": "2021-06-30",
+     "interest": 3.5890521496,
+     "amortization": 0.0
+    },
+    {
+     "date": "2022-01-03",
+     "interest": 3.7918234575,
+     "amortization": 0.0
+    },
+    {
+     "date": "2022-06-30",
+     "interest": 3.6093292805,
+     "amortization": 0.0
+    },
+    {
+     "date": "2023-01-02",
+     "interest": 3.7715463268,
+     "amortization": 0.0
+    },
+    {
+     "date": "2023-06-30",
+     "interest": 3.6296064112,
+     "amortization": 0.0
+    },
+    {
+     "date": "2024-01-02",
+     "interest": 3.7715463268,
+     "amortization": 0.0
+    },
+    {
+     "date": "2024-07-01",
+     "interest": 3.6701606728,
+     "amortization": 6.347472331
+    },
+    {
+     "date": "2025-01-02",
+     "interest": 3.7512691959,
+     "amortization": 6.347472331
+    },
+    {
+     "date": "2025-06-30",
+     "interest": 3.6296064112,
+     "amortization": 6.347472331
+    },
+    {
+     "date": "2025-12-31",
+     "interest": 3.7309920652,
+     "amortization": 6.347472331
+    },
+    {
+     "date": "2026-06-30",
+     "interest": 3.6701606728,
+     "amortization": 6.347472331
+    },
+    {
+     "date": "2026-12-31",
+     "interest": 2.7982440489,
+     "amortization": 6.347472331
+    },
+    {
+     "date": "2027-06-30",
+     "interest": 2.5691124709,
+     "amortization": 6.347472331
+    },
+    {
+     "date": "2027-12-31",
+     "interest": 2.4251448424,
+     "amortization": 6.347472331
+    },
+    {
+     "date": "2028-06-30",
+     "interest": 2.2142626822,
+     "amortization": 6.347472331
+    },
+    {
+     "date": "2029-01-02",
+     "interest": 2.0743504798,
+     "amortization": 6.347472331
+    },
+    {
+     "date": "2029-07-02",
+     "interest": 1.8350803364,
+     "amortization": 6.347472331
+    },
+    {
+     "date": "2029-12-31",
+     "interest": 1.6606970116,
+     "amortization": 6.347472331
+    },
+    {
+     "date": "2030-07-01",
+     "interest": 1.4761751215,
+     "amortization": 6.347472331
+    },
+    {
+     "date": "2030-12-31",
+     "interest": 1.2987502271,
+     "amortization": 6.347472331
+    },
+    {
+     "date": "2031-06-30",
+     "interest": 1.1010482019,
+     "amortization": 6.347472331
+    },
+    {
+     "date": "2031-12-31",
+     "interest": 0.9327480163,
+     "amortization": 6.347472331
+    },
+    {
+     "date": "2032-06-30",
+     "interest": 0.7380875607,
+     "amortization": 6.347472331
+    },
+    {
+     "date": "2032-12-31",
+     "interest": 0.5596488098,
+     "amortization": 6.347472331
+    },
+    {
+     "date": "2033-06-30",
+     "interest": 0.3670160673,
+     "amortization": 6.347472331
+    },
+    {
+     "date": "2034-01-02",
+     "interest": 0.1885773164,
+     "amortization": 6.347472331
+    }
+   ],
+   "source": "cajoneras-soberanos (github.com/ffran03), catálogo de Docta verificado, 2026-12-01",
+   "status": "verificado"
+  },
+  "DIP0": {
+   "family": "CER",
+   "kind": "DISCOUNT",
+   "maturity": "2033-12-31",
+   "issue_date": "2003-12-31",
+   "cer_base": 1.45506393984,
+   "flows": [
+    {
+     "date": "2010-06-30",
+     "interest": 48.1211650481,
+     "amortization": 0.0
+    },
+    {
+     "date": "2010-12-31",
+     "interest": 3.7312660636,
+     "amortization": 0.0
+    },
+    {
+     "date": "2011-06-30",
+     "interest": 3.6704302038,
+     "amortization": 0.0
+    },
+    {
+     "date": "2011-12-31",
+     "interest": 3.7312660636,
+     "amortization": 0.0
+    },
+    {
+     "date": "2012-06-30",
+     "interest": 3.6907088237,
+     "amortization": 0.0
+    },
+    {
+     "date": "2012-12-31",
+     "interest": 3.7312660636,
+     "amortization": 0.0
+    },
+    {
+     "date": "2013-06-30",
+     "interest": 3.6704302038,
+     "amortization": 0.0
+    },
+    {
+     "date": "2013-12-31",
+     "interest": 3.7312660636,
+     "amortization": 0.0
+    },
+    {
+     "date": "2014-06-30",
+     "interest": 3.6704302038,
+     "amortization": 0.0
+    },
+    {
+     "date": "2014-12-31",
+     "interest": 3.7312660636,
+     "amortization": 0.0
+    },
+    {
+     "date": "2015-06-30",
+     "interest": 3.6704302038,
+     "amortization": 0.0
+    },
+    {
+     "date": "2015-12-31",
+     "interest": 3.7312660636,
+     "amortization": 0.0
+    },
+    {
+     "date": "2016-06-30",
+     "interest": 3.6907088237,
+     "amortization": 0.0
+    },
+    {
+     "date": "2016-12-31",
+     "interest": 3.7312660636,
+     "amortization": 0.0
+    },
+    {
+     "date": "2017-06-30",
+     "interest": 3.6704302038,
+     "amortization": 0.0
+    },
+    {
+     "date": "2017-12-31",
+     "interest": 3.7312660636,
+     "amortization": 0.0
+    },
+    {
+     "date": "2018-06-30",
+     "interest": 3.6704302038,
+     "amortization": 0.0
+    },
+    {
+     "date": "2018-12-31",
+     "interest": 3.7312660636,
+     "amortization": 0.0
+    },
+    {
+     "date": "2019-06-30",
+     "interest": 3.6704302038,
+     "amortization": 0.0
+    },
+    {
+     "date": "2019-12-31",
+     "interest": 3.7312660636,
+     "amortization": 0.0
+    },
+    {
+     "date": "2020-06-30",
+     "interest": 3.6907088237,
+     "amortization": 0.0
+    },
+    {
+     "date": "2020-12-31",
+     "interest": 3.7312660636,
+     "amortization": 0.0
+    },
+    {
+     "date": "2021-06-30",
+     "interest": 3.6704302038,
+     "amortization": 0.0
+    },
+    {
+     "date": "2021-12-31",
+     "interest": 3.7312660636,
+     "amortization": 0.0
+    },
+    {
+     "date": "2022-06-30",
+     "interest": 3.6704302038,
+     "amortization": 0.0
+    },
+    {
+     "date": "2022-12-31",
+     "interest": 3.7312660636,
+     "amortization": 0.0
+    },
+    {
+     "date": "2023-06-30",
+     "interest": 3.6704302038,
+     "amortization": 0.0
+    },
+    {
+     "date": "2023-12-31",
+     "interest": 3.7312660636,
+     "amortization": 0.0
+    },
+    {
+     "date": "2024-06-30",
+     "interest": 3.6907088237,
+     "amortization": 6.3479384798
+    },
+    {
+     "date": "2024-12-31",
+     "interest": 3.7312660636,
+     "amortization": 6.3479384798
+    },
+    {
+     "date": "2025-06-30",
+     "interest": 3.6704302038,
+     "amortization": 6.3479384798
+    },
+    {
+     "date": "2025-12-31",
+     "interest": 3.7312660636,
+     "amortization": 6.3479384798
+    },
+    {
+     "date": "2026-06-30",
+     "interest": 3.6704302038,
+     "amortization": 6.3479384798
+    },
+    {
+     "date": "2026-12-31",
+     "interest": 2.7984495477,
+     "amortization": 6.3479384798
+    },
+    {
+     "date": "2027-06-30",
+     "interest": 2.5693011427,
+     "amortization": 6.3479384798
+    },
+    {
+     "date": "2027-12-31",
+     "interest": 2.4253229414,
+     "amortization": 6.3479384798
+    },
+    {
+     "date": "2028-06-30",
+     "interest": 2.2144252943,
+     "amortization": 6.3479384798
+    },
+    {
+     "date": "2028-12-31",
+     "interest": 2.052196335,
+     "amortization": 6.3479384798
+    },
+    {
+     "date": "2029-06-30",
+     "interest": 1.8352151019,
+     "amortization": 6.3479384798
+    },
+    {
+     "date": "2029-12-31",
+     "interest": 1.6790697285,
+     "amortization": 6.3479384798
+    },
+    {
+     "date": "2030-06-30",
+     "interest": 1.4681720816,
+     "amortization": 6.3479384798
+    },
+    {
+     "date": "2030-12-31",
+     "interest": 1.3059431222,
+     "amortization": 6.3479384798
+    },
+    {
+     "date": "2031-06-30",
+     "interest": 1.1011290612,
+     "amortization": 6.3479384798
+    },
+    {
+     "date": "2031-12-31",
+     "interest": 0.9328165159,
+     "amortization": 6.3479384798
+    },
+    {
+     "date": "2032-06-30",
+     "interest": 0.7381417647,
+     "amortization": 6.3479384798
+    },
+    {
+     "date": "2032-12-31",
+     "interest": 0.5596899095,
+     "amortization": 6.3479384798
+    },
+    {
+     "date": "2033-06-30",
+     "interest": 0.3670430204,
+     "amortization": 6.3479384798
+    },
+    {
+     "date": "2033-12-31",
+     "interest": 0.1865633032,
+     "amortization": 6.3479384798
+    }
+   ],
+   "source": "cajoneras-soberanos (github.com/ffran03), catálogo de Docta verificado, 2026-12-01",
+   "status": "verificado"
+  },
+  "PAP0": {
+   "family": "CER",
+   "kind": "PAR",
+   "maturity": "2038-12-31",
+   "issue_date": "2003-12-31",
+   "cer_base": 1.45506393984,
+   "flows": [
+    {
+     "date": "2010-09-30",
+     "interest": 7.9690410959,
+     "amortization": 0.0
+    },
+    {
+     "date": "2011-03-31",
+     "interest": 0.5883835616,
+     "amortization": 0.0
+    },
+    {
+     "date": "2011-09-30",
+     "interest": 0.5916164384,
+     "amortization": 0.0
+    },
+    {
+     "date": "2012-03-31",
+     "interest": 0.5916164384,
+     "amortization": 0.0
+    },
+    {
+     "date": "2012-09-30",
+     "interest": 0.5916164384,
+     "amortization": 0.0
+    },
+    {
+     "date": "2013-03-31",
+     "interest": 0.5883835616,
+     "amortization": 0.0
+    },
+    {
+     "date": "2013-09-30",
+     "interest": 0.5916164384,
+     "amortization": 0.0
+    },
+    {
+     "date": "2014-03-31",
+     "interest": 0.5883835616,
+     "amortization": 0.0
+    },
+    {
+     "date": "2014-09-30",
+     "interest": 0.5916164384,
+     "amortization": 0.0
+    },
+    {
+     "date": "2015-03-31",
+     "interest": 0.5883835616,
+     "amortization": 0.0
+    },
+    {
+     "date": "2015-09-30",
+     "interest": 0.5916164384,
+     "amortization": 0.0
+    },
+    {
+     "date": "2016-03-31",
+     "interest": 0.5916164384,
+     "amortization": 0.0
+    },
+    {
+     "date": "2016-09-30",
+     "interest": 0.5916164384,
+     "amortization": 0.0
+    },
+    {
+     "date": "2017-03-31",
+     "interest": 0.5883835616,
+     "amortization": 0.0
+    },
+    {
+     "date": "2017-09-30",
+     "interest": 0.5916164384,
+     "amortization": 0.0
+    },
+    {
+     "date": "2018-03-31",
+     "interest": 0.5883835616,
+     "amortization": 0.0
+    },
+    {
+     "date": "2018-09-30",
+     "interest": 0.5916164384,
+     "amortization": 0.0
+    },
+    {
+     "date": "2019-03-31",
+     "interest": 0.5883835616,
+     "amortization": 0.0
+    },
+    {
+     "date": "2019-09-30",
+     "interest": 0.8874246575,
+     "amortization": 0.0
+    },
+    {
+     "date": "2020-03-31",
+     "interest": 0.8874246575,
+     "amortization": 0.0
+    },
+    {
+     "date": "2020-09-30",
+     "interest": 0.8874246575,
+     "amortization": 0.0
+    },
+    {
+     "date": "2021-03-31",
+     "interest": 0.8825753425,
+     "amortization": 0.0
+    },
+    {
+     "date": "2021-09-30",
+     "interest": 0.8874246575,
+     "amortization": 0.0
+    },
+    {
+     "date": "2022-03-31",
+     "interest": 0.8825753425,
+     "amortization": 0.0
+    },
+    {
+     "date": "2022-09-30",
+     "interest": 0.8874246575,
+     "amortization": 0.0
+    },
+    {
+     "date": "2023-03-31",
+     "interest": 0.8825753425,
+     "amortization": 0.0
+    },
+    {
+     "date": "2023-09-30",
+     "interest": 0.8874246575,
+     "amortization": 0.0
+    },
+    {
+     "date": "2024-03-31",
+     "interest": 0.8874246575,
+     "amortization": 0.0
+    },
+    {
+     "date": "2024-09-30",
+     "interest": 0.8874246575,
+     "amortization": 0.0
+    },
+    {
+     "date": "2025-03-31",
+     "interest": 0.8825753425,
+     "amortization": 0.0
+    },
+    {
+     "date": "2025-09-30",
+     "interest": 0.8874246575,
+     "amortization": 0.0
+    },
+    {
+     "date": "2026-03-31",
+     "interest": 0.8825753425,
+     "amortization": 0.0
+    },
+    {
+     "date": "2026-09-30",
+     "interest": 0.8874246575,
+     "amortization": 0.0
+    },
+    {
+     "date": "2027-03-31",
+     "interest": 0.8825753425,
+     "amortization": 0.0
+    },
+    {
+     "date": "2027-09-30",
+     "interest": 0.8874246575,
+     "amortization": 0.0
+    },
+    {
+     "date": "2028-03-31",
+     "interest": 0.8874246575,
+     "amortization": 0.0
+    },
+    {
+     "date": "2028-09-30",
+     "interest": 0.8874246575,
+     "amortization": 0.0
+    },
+    {
+     "date": "2029-03-31",
+     "interest": 1.2366027397,
+     "amortization": 0.0
+    },
+    {
+     "date": "2029-09-30",
+     "interest": 1.2433972603,
+     "amortization": 5.0
+    },
+    {
+     "date": "2030-03-31",
+     "interest": 1.1747726027,
+     "amortization": 5.0
+    },
+    {
+     "date": "2030-09-30",
+     "interest": 1.1190575342,
+     "amortization": 5.0
+    },
+    {
+     "date": "2031-03-31",
+     "interest": 1.0511123288,
+     "amortization": 5.0
+    },
+    {
+     "date": "2031-09-30",
+     "interest": 0.9947178082,
+     "amortization": 5.0
+    },
+    {
+     "date": "2032-03-31",
+     "interest": 0.9325479452,
+     "amortization": 5.0
+    },
+    {
+     "date": "2032-09-30",
+     "interest": 0.8703780822,
+     "amortization": 5.0
+    },
+    {
+     "date": "2033-03-31",
+     "interest": 0.8037917808,
+     "amortization": 5.0
+    },
+    {
+     "date": "2033-09-30",
+     "interest": 0.7460383562,
+     "amortization": 5.0
+    },
+    {
+     "date": "2034-03-31",
+     "interest": 0.6801315068,
+     "amortization": 5.0
+    },
+    {
+     "date": "2034-09-30",
+     "interest": 0.6216986301,
+     "amortization": 5.0
+    },
+    {
+     "date": "2035-03-31",
+     "interest": 0.5564712329,
+     "amortization": 5.0
+    },
+    {
+     "date": "2035-09-30",
+     "interest": 0.4973589041,
+     "amortization": 5.0
+    },
+    {
+     "date": "2036-03-31",
+     "interest": 0.4351890411,
+     "amortization": 5.0
+    },
+    {
+     "date": "2036-09-30",
+     "interest": 0.3730191781,
+     "amortization": 5.0
+    },
+    {
+     "date": "2037-03-31",
+     "interest": 0.3091506849,
+     "amortization": 5.0
+    },
+    {
+     "date": "2037-09-30",
+     "interest": 0.2486794521,
+     "amortization": 5.0
+    },
+    {
+     "date": "2038-03-31",
+     "interest": 0.185490411,
+     "amortization": 5.0
+    },
+    {
+     "date": "2038-09-30",
+     "interest": 0.124339726,
+     "amortization": 5.0
+    },
+    {
+     "date": "2038-12-31",
+     "interest": 0.0312547945,
+     "amortization": 5.0
+    }
+   ],
+   "source": "cajoneras-soberanos (github.com/ffran03), catálogo de Docta verificado, 2026-12-01",
+   "status": "verificado"
+  },
+  "PARP": {
+   "family": "CER",
+   "kind": "PAR",
+   "maturity": "2038-12-31",
+   "issue_date": "2003-12-31",
+   "cer_base": 1.45506393984,
+   "flows": [
+    {
+     "date": "2004-03-31",
+     "interest": 0.1570684932,
+     "amortization": 0.0
+    },
+    {
+     "date": "2004-09-30",
+     "interest": 0.3158630137,
+     "amortization": 0.0
+    },
+    {
+     "date": "2005-03-31",
+     "interest": 0.3141369863,
+     "amortization": 0.0
+    },
+    {
+     "date": "2005-09-30",
+     "interest": 0.3158630137,
+     "amortization": 0.0
+    },
+    {
+     "date": "2006-03-31",
+     "interest": 0.3141369863,
+     "amortization": 0.0
+    },
+    {
+     "date": "2006-09-30",
+     "interest": 0.3158630137,
+     "amortization": 0.0
+    },
+    {
+     "date": "2007-03-31",
+     "interest": 0.3141369863,
+     "amortization": 0.0
+    },
+    {
+     "date": "2007-09-30",
+     "interest": 0.3158630137,
+     "amortization": 0.0
+    },
+    {
+     "date": "2008-03-31",
+     "interest": 0.3158630137,
+     "amortization": 0.0
+    },
+    {
+     "date": "2008-09-30",
+     "interest": 0.3158630137,
+     "amortization": 0.0
+    },
+    {
+     "date": "2009-03-31",
+     "interest": 0.5883835616,
+     "amortization": 0.0
+    },
+    {
+     "date": "2009-09-30",
+     "interest": 0.5916164384,
+     "amortization": 0.0
+    },
+    {
+     "date": "2010-03-31",
+     "interest": 0.5883835616,
+     "amortization": 0.0
+    },
+    {
+     "date": "2010-09-30",
+     "interest": 0.5916164384,
+     "amortization": 0.0
+    },
+    {
+     "date": "2011-03-31",
+     "interest": 0.5883835616,
+     "amortization": 0.0
+    },
+    {
+     "date": "2011-09-30",
+     "interest": 0.5916164384,
+     "amortization": 0.0
+    },
+    {
+     "date": "2012-03-31",
+     "interest": 0.5916164384,
+     "amortization": 0.0
+    },
+    {
+     "date": "2012-09-30",
+     "interest": 0.5916164384,
+     "amortization": 0.0
+    },
+    {
+     "date": "2013-03-31",
+     "interest": 0.5883835616,
+     "amortization": 0.0
+    },
+    {
+     "date": "2013-09-30",
+     "interest": 0.5916164384,
+     "amortization": 0.0
+    },
+    {
+     "date": "2014-03-31",
+     "interest": 0.5883835616,
+     "amortization": 0.0
+    },
+    {
+     "date": "2014-09-30",
+     "interest": 0.5916164384,
+     "amortization": 0.0
+    },
+    {
+     "date": "2015-03-31",
+     "interest": 0.5883835616,
+     "amortization": 0.0
+    },
+    {
+     "date": "2015-09-30",
+     "interest": 0.5916164384,
+     "amortization": 0.0
+    },
+    {
+     "date": "2016-03-31",
+     "interest": 0.5916164384,
+     "amortization": 0.0
+    },
+    {
+     "date": "2016-09-30",
+     "interest": 0.5916164384,
+     "amortization": 0.0
+    },
+    {
+     "date": "2017-03-31",
+     "interest": 0.5883835616,
+     "amortization": 0.0
+    },
+    {
+     "date": "2017-09-30",
+     "interest": 0.5916164384,
+     "amortization": 0.0
+    },
+    {
+     "date": "2018-03-31",
+     "interest": 0.5883835616,
+     "amortization": 0.0
+    },
+    {
+     "date": "2018-09-30",
+     "interest": 0.5916164384,
+     "amortization": 0.0
+    },
+    {
+     "date": "2019-03-31",
+     "interest": 0.5883835616,
+     "amortization": 0.0
+    },
+    {
+     "date": "2019-09-30",
+     "interest": 0.8874246575,
+     "amortization": 0.0
+    },
+    {
+     "date": "2020-03-31",
+     "interest": 0.8874246575,
+     "amortization": 0.0
+    },
+    {
+     "date": "2020-09-30",
+     "interest": 0.8874246575,
+     "amortization": 0.0
+    },
+    {
+     "date": "2021-03-31",
+     "interest": 0.8825753425,
+     "amortization": 0.0
+    },
+    {
+     "date": "2021-09-30",
+     "interest": 0.8874246575,
+     "amortization": 0.0
+    },
+    {
+     "date": "2022-03-31",
+     "interest": 0.8825753425,
+     "amortization": 0.0
+    },
+    {
+     "date": "2022-09-30",
+     "interest": 0.8874246575,
+     "amortization": 0.0
+    },
+    {
+     "date": "2023-03-31",
+     "interest": 0.8825753425,
+     "amortization": 0.0
+    },
+    {
+     "date": "2023-09-30",
+     "interest": 0.8874246575,
+     "amortization": 0.0
+    },
+    {
+     "date": "2024-03-31",
+     "interest": 0.8874246575,
+     "amortization": 0.0
+    },
+    {
+     "date": "2024-09-30",
+     "interest": 0.8874246575,
+     "amortization": 0.0
+    },
+    {
+     "date": "2025-03-31",
+     "interest": 0.8825753425,
+     "amortization": 0.0
+    },
+    {
+     "date": "2025-09-30",
+     "interest": 0.8874246575,
+     "amortization": 0.0
+    },
+    {
+     "date": "2026-03-31",
+     "interest": 0.8825753425,
+     "amortization": 0.0
+    },
+    {
+     "date": "2026-09-30",
+     "interest": 0.8874246575,
+     "amortization": 0.0
+    },
+    {
+     "date": "2027-03-31",
+     "interest": 0.8825753425,
+     "amortization": 0.0
+    },
+    {
+     "date": "2027-09-30",
+     "interest": 0.8874246575,
+     "amortization": 0.0
+    },
+    {
+     "date": "2028-03-31",
+     "interest": 0.8874246575,
+     "amortization": 0.0
+    },
+    {
+     "date": "2028-09-30",
+     "interest": 0.8874246575,
+     "amortization": 0.0
+    },
+    {
+     "date": "2029-03-31",
+     "interest": 1.2366027397,
+     "amortization": 0.0
+    },
+    {
+     "date": "2029-09-30",
+     "interest": 1.2433972603,
+     "amortization": 5.0
+    },
+    {
+     "date": "2030-03-31",
+     "interest": 1.1747726027,
+     "amortization": 5.0
+    },
+    {
+     "date": "2030-09-30",
+     "interest": 1.1190575342,
+     "amortization": 5.0
+    },
+    {
+     "date": "2031-03-31",
+     "interest": 1.0511123288,
+     "amortization": 5.0
+    },
+    {
+     "date": "2031-09-30",
+     "interest": 0.9947178082,
+     "amortization": 5.0
+    },
+    {
+     "date": "2032-03-31",
+     "interest": 0.9325479452,
+     "amortization": 5.0
+    },
+    {
+     "date": "2032-09-30",
+     "interest": 0.8703780822,
+     "amortization": 5.0
+    },
+    {
+     "date": "2033-03-31",
+     "interest": 0.8037917808,
+     "amortization": 5.0
+    },
+    {
+     "date": "2033-09-30",
+     "interest": 0.7460383562,
+     "amortization": 5.0
+    },
+    {
+     "date": "2034-03-31",
+     "interest": 0.6801315068,
+     "amortization": 5.0
+    },
+    {
+     "date": "2034-09-30",
+     "interest": 0.6216986301,
+     "amortization": 5.0
+    },
+    {
+     "date": "2035-03-31",
+     "interest": 0.5564712329,
+     "amortization": 5.0
+    },
+    {
+     "date": "2035-09-30",
+     "interest": 0.4973589041,
+     "amortization": 5.0
+    },
+    {
+     "date": "2036-03-31",
+     "interest": 0.4351890411,
+     "amortization": 5.0
+    },
+    {
+     "date": "2036-09-30",
+     "interest": 0.3730191781,
+     "amortization": 5.0
+    },
+    {
+     "date": "2037-03-31",
+     "interest": 0.3091506849,
+     "amortization": 5.0
+    },
+    {
+     "date": "2037-09-30",
+     "interest": 0.2486794521,
+     "amortization": 5.0
+    },
+    {
+     "date": "2038-03-31",
+     "interest": 0.185490411,
+     "amortization": 5.0
+    },
+    {
+     "date": "2038-09-30",
+     "interest": 0.124339726,
+     "amortization": 5.0
+    },
+    {
+     "date": "2038-12-31",
+     "interest": 0.0312547945,
+     "amortization": 5.0
+    }
+   ],
+   "source": "cajoneras-soberanos (github.com/ffran03), catálogo de Docta verificado, 2026-12-01",
+   "status": "verificado"
+  },
+  "TX31": {
+   "family": "CER",
+   "kind": "BONCER",
+   "maturity": "2031-12-01",
+   "issue_date": "2022-05-31",
+   "cer_base": 46.9130015738,
+   "flows": [
+    {
+     "date": "2022-11-30",
+     "interest": 1.2534246575,
+     "amortization": 0.0
+    },
+    {
+     "date": "2023-05-30",
+     "interest": 1.2397260274,
+     "amortization": 0.0
+    },
+    {
+     "date": "2023-11-30",
+     "interest": 1.2602739726,
+     "amortization": 0.0
+    },
+    {
+     "date": "2024-05-30",
+     "interest": 1.2465753425,
+     "amortization": 0.0
+    },
+    {
+     "date": "2024-12-02",
+     "interest": 1.2739726027,
+     "amortization": 0.0
+    },
+    {
+     "date": "2025-05-30",
+     "interest": 1.2260273973,
+     "amortization": 0.0
+    },
+    {
+     "date": "2025-12-01",
+     "interest": 1.2671232877,
+     "amortization": 0.0
+    },
+    {
+     "date": "2026-06-01",
+     "interest": 1.2465753425,
+     "amortization": 0.0
+    },
+    {
+     "date": "2026-11-30",
+     "interest": 1.2465753425,
+     "amortization": 0.0
+    },
+    {
+     "date": "2027-05-31",
+     "interest": 1.2465753425,
+     "amortization": 10.0
+    },
+    {
+     "date": "2027-11-30",
+     "interest": 1.1280821918,
+     "amortization": 10.0
+    },
+    {
+     "date": "2028-05-30",
+     "interest": 0.997260274,
+     "amortization": 10.0
+    },
+    {
+     "date": "2028-11-30",
+     "interest": 0.8821917808,
+     "amortization": 10.0
+    },
+    {
+     "date": "2029-05-30",
+     "interest": 0.7438356164,
+     "amortization": 10.0
+    },
+    {
+     "date": "2029-11-30",
+     "interest": 0.6301369863,
+     "amortization": 10.0
+    },
+    {
+     "date": "2030-05-30",
+     "interest": 0.495890411,
+     "amortization": 10.0
+    },
+    {
+     "date": "2030-12-02",
+     "interest": 0.3821917808,
+     "amortization": 10.0
+    },
+    {
+     "date": "2031-05-30",
+     "interest": 0.2452054795,
+     "amortization": 10.0
+    },
+    {
+     "date": "2031-12-01",
+     "interest": 0.1267123288,
+     "amortization": 10.0
+    }
+   ],
+   "source": "cajoneras-soberanos (github.com/ffran03), catálogo de Docta verificado, 2026-12-01",
+   "status": "verificado"
+  },
+  "TXMD8": {
+   "family": "CER",
+   "kind": "BONCER",
+   "maturity": "2028-12-15",
+   "issue_date": "2026-06-12",
+   "cer_base": 779.88639312623,
+   "flows": [
+    {
+     "date": "2028-12-15",
+     "interest": 0.0,
+     "amortization": 100.0
+    }
+   ],
+   "source": "cajoneras-soberanos (github.com/ffran03), catálogo de Docta verificado, 2026-12-01",
+   "status": "verificado"
+  },
+  "TXMD9": {
+   "family": "CER",
+   "kind": "BONCER",
+   "maturity": "2029-12-14",
+   "issue_date": "2026-06-12",
+   "cer_base": 779.88639312623,
+   "flows": [
+    {
+     "date": "2029-12-14",
+     "interest": 0.0,
+     "amortization": 100.0
+    }
+   ],
+   "source": "cajoneras-soberanos (github.com/ffran03), catálogo de Docta verificado, 2026-12-01",
+   "status": "verificado"
+  },
+  "TXMJ0": {
+   "family": "CER",
+   "kind": "BONCER",
+   "maturity": "2030-06-28",
+   "issue_date": "2026-06-12",
+   "cer_base": 779.88639312623,
+   "flows": [
+    {
+     "date": "2030-06-28",
+     "interest": 0.0,
+     "amortization": 100.0
+    }
+   ],
+   "source": "cajoneras-soberanos (github.com/ffran03), catálogo de Docta verificado, 2026-12-01",
+   "status": "verificado"
+  },
+  "TXMJ8": {
+   "family": "CER",
+   "kind": "BONCER",
+   "maturity": "2028-06-30",
+   "issue_date": "2026-05-15",
+   "cer_base": 758.11795391868,
+   "flows": [
+    {
+     "date": "2028-06-30",
+     "interest": 0.0,
+     "amortization": 100.0
+    }
+   ],
+   "source": "cajoneras-soberanos (github.com/ffran03), catálogo de Docta verificado, 2026-12-01",
+   "status": "verificado"
+  },
+  "TXMJ9": {
+   "family": "CER",
+   "kind": "BONCER",
+   "maturity": "2029-06-29",
+   "issue_date": "2026-04-30",
+   "cer_base": 746.38092265237,
+   "flows": [
+    {
+     "date": "2029-06-29",
+     "interest": 0.0,
+     "amortization": 100.0
+    }
+   ],
+   "source": "cajoneras-soberanos (github.com/ffran03), catálogo de Docta verificado, 2026-12-01",
+   "status": "verificado"
+  },
+  "TZXA7": {
+   "family": "CER",
+   "kind": "BONCER",
+   "maturity": "2027-04-30",
+   "issue_date": "2025-11-28",
+   "cer_base": 651.89806244294,
+   "flows": [
+    {
+     "date": "2027-04-30",
+     "interest": 0.0,
+     "amortization": 100.0
+    }
+   ],
+   "source": "cajoneras-soberanos (github.com/ffran03), catálogo de Docta verificado, 2026-12-01",
+   "status": "verificado"
+  },
+  "TZXD8": {
+   "family": "CER",
+   "kind": "BONCER",
+   "maturity": "2028-12-15",
+   "issue_date": "2026-06-30",
+   "cer_base": 791.48970450621,
+   "flows": [
+    {
+     "date": "2028-12-15",
+     "interest": 0.0,
+     "amortization": 100.0
+    }
+   ],
+   "source": "cajoneras-soberanos (github.com/ffran03), catálogo de Docta verificado, 2026-12-01",
+   "status": "verificado"
+  },
+  "TZXM7": {
+   "family": "CER",
+   "kind": "BONCER",
+   "maturity": "2027-03-31",
+   "issue_date": "2024-05-20",
+   "cer_base": 361.31760345721,
+   "flows": [
+    {
+     "date": "2027-03-31",
+     "interest": 0.0,
+     "amortization": 100.0
+    }
+   ],
+   "source": "cajoneras-soberanos (github.com/ffran03), catálogo de Docta verificado, 2026-12-01",
+   "status": "verificado"
+  },
+  "TZXM8": {
+   "family": "CER",
+   "kind": "BONCER",
+   "maturity": "2028-03-31",
+   "issue_date": "2026-03-31",
+   "cer_base": 723.05998062192,
+   "flows": [
+    {
+     "date": "2028-03-31",
+     "interest": 0.0,
+     "amortization": 100.0
+    }
+   ],
+   "source": "cajoneras-soberanos (github.com/ffran03), catálogo de Docta verificado, 2026-12-01",
+   "status": "verificado"
+  },
+  "TZXM9": {
+   "family": "CER",
+   "kind": "BONCER",
+   "maturity": "2029-03-28",
+   "issue_date": "2026-04-01",
+   "cer_base": 725.20640921375,
+   "flows": [
+    {
+     "date": "2029-03-28",
+     "interest": 0.0,
+     "amortization": 100.0
+    }
+   ],
+   "source": "cajoneras-soberanos (github.com/ffran03), catálogo de Docta verificado, 2026-12-01",
+   "status": "verificado"
+  },
+  "TZXO7": {
+   "family": "CER",
+   "kind": "BONCER",
+   "maturity": "2027-10-29",
+   "issue_date": "2026-06-30",
+   "cer_base": 791.48970450621,
+   "flows": [
+    {
+     "date": "2027-10-29",
+     "interest": 0.0,
+     "amortization": 100.0
+    }
+   ],
+   "source": "cajoneras-soberanos (github.com/ffran03), catálogo de Docta verificado, 2026-12-01",
+   "status": "verificado"
+  },
+  "TZXS7": {
+   "family": "CER",
+   "kind": "BONCER",
+   "maturity": "2027-09-30",
+   "issue_date": "2026-03-30",
+   "cer_base": 722.32212713887,
+   "flows": [
+    {
+     "date": "2027-09-30",
+     "interest": 0.0,
+     "amortization": 100.0
+    }
+   ],
+   "source": "cajoneras-soberanos (github.com/ffran03), catálogo de Docta verificado, 2026-12-01",
+   "status": "verificado"
+  },
+  "TZXS8": {
+   "family": "CER",
+   "kind": "BONCER",
+   "maturity": "2028-09-30",
+   "issue_date": "2026-03-30",
+   "cer_base": 722.32212713887,
+   "flows": [
+    {
+     "date": "2028-09-30",
+     "interest": 0.0,
+     "amortization": 100.0
+    }
+   ],
+   "source": "cajoneras-soberanos (github.com/ffran03), catálogo de Docta verificado, 2026-12-01",
+   "status": "verificado"
+  },
+  "TZXY7": {
+   "family": "CER",
+   "kind": "BONCER",
+   "maturity": "2027-05-31",
+   "issue_date": "2025-12-15",
+   "cer_base": 659.67889566652,
+   "flows": [
+    {
+     "date": "2027-05-31",
+     "interest": 0.0,
+     "amortization": 100.0
+    }
+   ],
+   "source": "cajoneras-soberanos (github.com/ffran03), catálogo de Docta verificado, 2026-12-01",
+   "status": "verificado"
+  },
+  "X29E7": {
+   "family": "CER",
+   "kind": "LECER",
+   "maturity": "2027-01-29",
+   "issue_date": "2026-08-14",
+   "cer_base": 815.43451086916,
+   "flows": [
+    {
+     "date": "2027-01-29",
+     "interest": 0.0,
+     "amortization": 100.0
+    }
+   ],
+   "source": "cajoneras-soberanos (github.com/ffran03), catálogo de Docta verificado, 2026-12-01",
+   "status": "verificado"
+  },
+  "S16F7": {
+   "family": "FIXED",
+   "kind": "LECAP",
+   "maturity": "2027-02-16",
+   "issue_date": "2026-11-30",
+   "redemption": 105.667704,
+   "status": "derivado",
+   "source": "Derivado: 100 × (1 + TEM de emisión)^(días 30/360 / 30), licitación 26-nov-2026, TEM 2,20%; emisión 30-nov-2026. Confirmar con el prospecto."
+  },
+  "S16L7": {
+   "family": "FIXED",
+   "kind": "LECAP",
+   "maturity": "2027-07-16",
+   "issue_date": "2026-11-30",
+   "redemption": 120.444356,
+   "status": "derivado",
+   "source": "Derivado: 100 × (1 + TEM de emisión)^(días 30/360 / 30), licitación 26-nov-2026, TEM 2,50%; emisión 30-nov-2026. Confirmar con el prospecto."
+  }
+ },
+ "hard_dollar": {
+  "AO27": {
+   "ley": "Argentina (local)",
+   "maturity": "2027-10-29",
+   "coupon_desc": "6,00% TNA, pago mensual (0,50%/mes)",
+   "amort_desc": "Íntegra al vencimiento (bullet)",
+   "flows": [
+    [
+     "2026-04-29",
+     0.5,
+     0.0
+    ],
+    [
+     "2026-05-29",
+     0.5,
+     0.0
+    ],
+    [
+     "2026-06-29",
+     0.5,
+     0.0
+    ],
+    [
+     "2026-07-29",
+     0.5,
+     0.0
+    ],
+    [
+     "2026-08-29",
+     0.5,
+     0.0
+    ],
+    [
+     "2026-09-29",
+     0.5,
+     0.0
+    ],
+    [
+     "2026-10-29",
+     0.5,
+     0.0
+    ],
+    [
+     "2026-11-29",
+     0.5,
+     0.0
+    ],
+    [
+     "2026-12-29",
+     0.5,
+     0.0
+    ],
+    [
+     "2027-01-29",
+     0.5,
+     0.0
+    ],
+    [
+     "2027-02-28",
+     0.5,
+     0.0
+    ],
+    [
+     "2027-03-29",
+     0.5,
+     0.0
+    ],
+    [
+     "2027-04-29",
+     0.5,
+     0.0
+    ],
+    [
+     "2027-05-29",
+     0.5,
+     0.0
+    ],
+    [
+     "2027-06-29",
+     0.5,
+     0.0
+    ],
+    [
+     "2027-07-29",
+     0.5,
+     0.0
+    ],
+    [
+     "2027-08-29",
+     0.5,
+     0.0
+    ],
+    [
+     "2027-09-29",
+     0.5,
+     0.0
+    ],
+    [
+     "2027-10-29",
+     0.5,
+     100.0
+    ]
+   ],
+   "source": "netfinance-curvas (github.com/lucasarrieta1), contrastado con la estructura del canje 2020: amortización suma 100 y Bonar = Global"
+  },
+  "AO28": {
+   "ley": "Argentina (local)",
+   "maturity": "2028-10-31",
+   "coupon_desc": "6,00% TNA, pago mensual (0,50%/mes)",
+   "amort_desc": "Íntegra al vencimiento (bullet)",
+   "flows": [
+    [
+     "2026-04-30",
+     0.5,
+     0.0
+    ],
+    [
+     "2026-05-31",
+     0.5,
+     0.0
+    ],
+    [
+     "2026-06-30",
+     0.5,
+     0.0
+    ],
+    [
+     "2026-07-31",
+     0.5,
+     0.0
+    ],
+    [
+     "2026-08-31",
+     0.5,
+     0.0
+    ],
+    [
+     "2026-09-30",
+     0.5,
+     0.0
+    ],
+    [
+     "2026-10-31",
+     0.5,
+     0.0
+    ],
+    [
+     "2026-11-30",
+     0.5,
+     0.0
+    ],
+    [
+     "2026-12-31",
+     0.5,
+     0.0
+    ],
+    [
+     "2027-01-31",
+     0.5,
+     0.0
+    ],
+    [
+     "2027-02-28",
+     0.5,
+     0.0
+    ],
+    [
+     "2027-03-31",
+     0.5,
+     0.0
+    ],
+    [
+     "2027-04-30",
+     0.5,
+     0.0
+    ],
+    [
+     "2027-05-31",
+     0.5,
+     0.0
+    ],
+    [
+     "2027-06-30",
+     0.5,
+     0.0
+    ],
+    [
+     "2027-07-31",
+     0.5,
+     0.0
+    ],
+    [
+     "2027-08-31",
+     0.5,
+     0.0
+    ],
+    [
+     "2027-09-30",
+     0.5,
+     0.0
+    ],
+    [
+     "2027-10-31",
+     0.5,
+     0.0
+    ],
+    [
+     "2027-11-30",
+     0.5,
+     0.0
+    ],
+    [
+     "2027-12-31",
+     0.5,
+     0.0
+    ],
+    [
+     "2028-01-31",
+     0.5,
+     0.0
+    ],
+    [
+     "2028-02-29",
+     0.5,
+     0.0
+    ],
+    [
+     "2028-03-31",
+     0.5,
+     0.0
+    ],
+    [
+     "2028-04-30",
+     0.5,
+     0.0
+    ],
+    [
+     "2028-05-31",
+     0.5,
+     0.0
+    ],
+    [
+     "2028-06-30",
+     0.5,
+     0.0
+    ],
+    [
+     "2028-07-31",
+     0.5,
+     0.0
+    ],
+    [
+     "2028-08-31",
+     0.5,
+     0.0
+    ],
+    [
+     "2028-09-30",
+     0.5,
+     0.0
+    ],
+    [
+     "2028-10-31",
+     0.5,
+     100.0
+    ]
+   ],
+   "source": "netfinance-curvas (github.com/lucasarrieta1), contrastado con la estructura del canje 2020: amortización suma 100 y Bonar = Global"
+  },
+  "AL29": {
+   "ley": "Argentina (local)",
+   "maturity": "2029-07-09",
+   "coupon_desc": "1,00% fijo, semestral (9/1 y 9/7)",
+   "amort_desc": "10 cuotas semestrales del 10% (9/1/2025 a 9/7/2029)",
+   "flows": [
+    [
+     "2021-07-09",
+     0.5,
+     0.0
+    ],
+    [
+     "2022-01-09",
+     0.5,
+     0.0
+    ],
+    [
+     "2022-07-09",
+     0.5,
+     0.0
+    ],
+    [
+     "2023-01-09",
+     0.5,
+     0.0
+    ],
+    [
+     "2023-07-09",
+     0.5,
+     0.0
+    ],
+    [
+     "2024-01-09",
+     0.5,
+     0.0
+    ],
+    [
+     "2024-07-09",
+     0.5,
+     0.0
+    ],
+    [
+     "2025-01-09",
+     0.5,
+     10.0
+    ],
+    [
+     "2025-07-09",
+     0.45,
+     10.0
+    ],
+    [
+     "2026-01-09",
+     0.4,
+     10.0
+    ],
+    [
+     "2026-07-09",
+     0.35,
+     10.0
+    ],
+    [
+     "2027-01-09",
+     0.3,
+     10.0
+    ],
+    [
+     "2027-07-09",
+     0.25,
+     10.0
+    ],
+    [
+     "2028-01-09",
+     0.2,
+     10.0
+    ],
+    [
+     "2028-07-09",
+     0.15,
+     10.0
+    ],
+    [
+     "2029-01-09",
+     0.1,
+     10.0
+    ],
+    [
+     "2029-07-09",
+     0.05,
+     10.0
+    ]
+   ],
+   "source": "netfinance-curvas (github.com/lucasarrieta1), contrastado con la estructura del canje 2020: amortización suma 100 y Bonar = Global"
+  },
+  "AL30": {
+   "ley": "Argentina (local)",
+   "maturity": "2030-07-09",
+   "coupon_desc": "Step-up 0,125/0,50/0,75/1,75%, semestral",
+   "amort_desc": "13 cuotas (1ª 4%, resto 8%), 9/7/2024 a 9/7/2030",
+   "flows": [
+    [
+     "2021-07-09",
+     0.0625,
+     0.0
+    ],
+    [
+     "2022-01-09",
+     0.25,
+     0.0
+    ],
+    [
+     "2022-07-09",
+     0.25,
+     0.0
+    ],
+    [
+     "2023-01-09",
+     0.25,
+     0.0
+    ],
+    [
+     "2023-07-09",
+     0.25,
+     0.0
+    ],
+    [
+     "2024-01-09",
+     0.375,
+     0.0
+    ],
+    [
+     "2024-07-09",
+     0.375,
+     4.0
+    ],
+    [
+     "2025-01-09",
+     0.36,
+     8.0
+    ],
+    [
+     "2025-07-09",
+     0.33,
+     8.0
+    ],
+    [
+     "2026-01-09",
+     0.3,
+     8.0
+    ],
+    [
+     "2026-07-09",
+     0.27,
+     8.0
+    ],
+    [
+     "2027-01-09",
+     0.24,
+     8.0
+    ],
+    [
+     "2027-07-09",
+     0.21,
+     8.0
+    ],
+    [
+     "2028-01-09",
+     0.42,
+     8.0
+    ],
+    [
+     "2028-07-09",
+     0.35,
+     8.0
+    ],
+    [
+     "2029-01-09",
+     0.28,
+     8.0
+    ],
+    [
+     "2029-07-09",
+     0.21,
+     8.0
+    ],
+    [
+     "2030-01-09",
+     0.14,
+     8.0
+    ],
+    [
+     "2030-07-09",
+     0.07,
+     8.0
+    ]
+   ],
+   "source": "netfinance-curvas (github.com/lucasarrieta1), contrastado con la estructura del canje 2020: amortización suma 100 y Bonar = Global"
+  },
+  "AN29": {
+   "ley": "Argentina (local)",
+   "maturity": "2029-11-30",
+   "coupon_desc": "6,50% anual, semestral (30/5 y 30/11)",
+   "amort_desc": "Íntegra al vencimiento (bullet)",
+   "flows": [
+    [
+     "2026-05-30",
+     3.25,
+     0.0
+    ],
+    [
+     "2026-11-30",
+     3.25,
+     0.0
+    ],
+    [
+     "2027-05-30",
+     3.25,
+     0.0
+    ],
+    [
+     "2027-11-30",
+     3.25,
+     0.0
+    ],
+    [
+     "2028-05-30",
+     3.25,
+     0.0
+    ],
+    [
+     "2028-11-30",
+     3.25,
+     0.0
+    ],
+    [
+     "2029-05-30",
+     3.25,
+     0.0
+    ],
+    [
+     "2029-11-30",
+     3.25,
+     100.0
+    ]
+   ],
+   "source": "netfinance-curvas (github.com/lucasarrieta1), contrastado con la estructura del canje 2020: amortización suma 100 y Bonar = Global"
+  },
+  "AL35": {
+   "ley": "Argentina (local)",
+   "maturity": "2035-07-09",
+   "coupon_desc": "Step-up hasta 5,00%, semestral",
+   "amort_desc": "10 cuotas semestrales del 10% (9/1/2031 a 9/7/2035)",
+   "flows": [
+    [
+     "2021-07-09",
+     0.0625,
+     0.0
+    ],
+    [
+     "2022-01-09",
+     0.5625,
+     0.0
+    ],
+    [
+     "2022-07-09",
+     0.5625,
+     0.0
+    ],
+    [
+     "2023-01-09",
+     0.75,
+     0.0
+    ],
+    [
+     "2023-07-09",
+     0.75,
+     0.0
+    ],
+    [
+     "2024-01-09",
+     1.8125,
+     0.0
+    ],
+    [
+     "2024-07-09",
+     1.8125,
+     0.0
+    ],
+    [
+     "2025-01-09",
+     2.0625,
+     0.0
+    ],
+    [
+     "2025-07-09",
+     2.0625,
+     0.0
+    ],
+    [
+     "2026-01-09",
+     2.0625,
+     0.0
+    ],
+    [
+     "2026-07-09",
+     2.0625,
+     0.0
+    ],
+    [
+     "2027-01-09",
+     2.0625,
+     0.0
+    ],
+    [
+     "2027-07-09",
+     2.0625,
+     0.0
+    ],
+    [
+     "2028-01-09",
+     2.375,
+     0.0
+    ],
+    [
+     "2028-07-09",
+     2.375,
+     0.0
+    ],
+    [
+     "2029-01-09",
+     2.5,
+     0.0
+    ],
+    [
+     "2029-07-09",
+     2.5,
+     0.0
+    ],
+    [
+     "2030-01-09",
+     2.5,
+     0.0
+    ],
+    [
+     "2030-07-09",
+     2.5,
+     0.0
+    ],
+    [
+     "2031-01-09",
+     2.5,
+     10.0
+    ],
+    [
+     "2031-07-09",
+     2.25,
+     10.0
+    ],
+    [
+     "2032-01-09",
+     2.0,
+     10.0
+    ],
+    [
+     "2032-07-09",
+     1.75,
+     10.0
+    ],
+    [
+     "2033-01-09",
+     1.5,
+     10.0
+    ],
+    [
+     "2033-07-09",
+     1.25,
+     10.0
+    ],
+    [
+     "2034-01-09",
+     1.0,
+     10.0
+    ],
+    [
+     "2034-07-09",
+     0.75,
+     10.0
+    ],
+    [
+     "2035-01-09",
+     0.5,
+     10.0
+    ],
+    [
+     "2035-07-09",
+     0.25,
+     10.0
+    ]
+   ],
+   "source": "netfinance-curvas (github.com/lucasarrieta1), contrastado con la estructura del canje 2020: amortización suma 100 y Bonar = Global"
+  },
+  "AE38": {
+   "ley": "Argentina (local)",
+   "maturity": "2038-01-09",
+   "coupon_desc": "Step-up hasta 5,00%, semestral",
+   "amort_desc": "22 cuotas semestrales iguales (9/7/2027 a 9/1/2038)",
+   "flows": [
+    [
+     "2021-07-09",
+     0.0625,
+     0.0
+    ],
+    [
+     "2022-01-09",
+     1.0,
+     0.0
+    ],
+    [
+     "2022-07-09",
+     1.0,
+     0.0
+    ],
+    [
+     "2023-01-09",
+     1.9375,
+     0.0
+    ],
+    [
+     "2023-07-09",
+     1.9375,
+     0.0
+    ],
+    [
+     "2024-01-09",
+     2.125,
+     0.0
+    ],
+    [
+     "2024-07-09",
+     2.125,
+     0.0
+    ],
+    [
+     "2025-01-09",
+     2.5,
+     0.0
+    ],
+    [
+     "2025-07-09",
+     2.5,
+     0.0
+    ],
+    [
+     "2026-01-09",
+     2.5,
+     0.0
+    ],
+    [
+     "2026-07-09",
+     2.5,
+     0.0
+    ],
+    [
+     "2027-01-09",
+     2.5,
+     0.0
+    ],
+    [
+     "2027-07-09",
+     2.5,
+     4.545455
+    ],
+    [
+     "2028-01-09",
+     2.3864,
+     4.545455
+    ],
+    [
+     "2028-07-09",
+     2.2727,
+     4.545455
+    ],
+    [
+     "2029-01-09",
+     2.1591,
+     4.545455
+    ],
+    [
+     "2029-07-09",
+     2.0455,
+     4.545455
+    ],
+    [
+     "2030-01-09",
+     1.9318,
+     4.545455
+    ],
+    [
+     "2030-07-09",
+     1.8182,
+     4.545455
+    ],
+    [
+     "2031-01-09",
+     1.7045,
+     4.545455
+    ],
+    [
+     "2031-07-09",
+     1.5909,
+     4.545455
+    ],
+    [
+     "2032-01-09",
+     1.4773,
+     4.545455
+    ],
+    [
+     "2032-07-09",
+     1.3636,
+     4.545455
+    ],
+    [
+     "2033-01-09",
+     1.25,
+     4.545455
+    ],
+    [
+     "2033-07-09",
+     1.1364,
+     4.545455
+    ],
+    [
+     "2034-01-09",
+     1.0227,
+     4.545455
+    ],
+    [
+     "2034-07-09",
+     0.9091,
+     4.545455
+    ],
+    [
+     "2035-01-09",
+     0.7955,
+     4.545455
+    ],
+    [
+     "2035-07-09",
+     0.6818,
+     4.545455
+    ],
+    [
+     "2036-01-09",
+     0.5682,
+     4.545455
+    ],
+    [
+     "2036-07-09",
+     0.4545,
+     4.545455
+    ],
+    [
+     "2037-01-09",
+     0.3409,
+     4.545455
+    ],
+    [
+     "2037-07-09",
+     0.2273,
+     4.545455
+    ],
+    [
+     "2038-01-09",
+     0.1136,
+     4.545455
+    ]
+   ],
+   "source": "netfinance-curvas (github.com/lucasarrieta1), contrastado con la estructura del canje 2020: amortización suma 100 y Bonar = Global"
+  },
+  "AL41": {
+   "ley": "Argentina (local)",
+   "maturity": "2041-07-09",
+   "coupon_desc": "Step-up hasta 4,875%, semestral",
+   "amort_desc": "28 cuotas semestrales iguales (9/1/2028 a 9/7/2041)",
+   "flows": [
+    [
+     "2021-07-09",
+     0.0625,
+     0.0
+    ],
+    [
+     "2022-01-09",
+     1.25,
+     0.0
+    ],
+    [
+     "2022-07-09",
+     1.25,
+     0.0
+    ],
+    [
+     "2023-01-09",
+     1.75,
+     0.0
+    ],
+    [
+     "2023-07-09",
+     1.75,
+     0.0
+    ],
+    [
+     "2024-01-09",
+     1.75,
+     0.0
+    ],
+    [
+     "2024-07-09",
+     1.75,
+     0.0
+    ],
+    [
+     "2025-01-09",
+     1.75,
+     0.0
+    ],
+    [
+     "2025-07-09",
+     1.75,
+     0.0
+    ],
+    [
+     "2026-01-09",
+     1.75,
+     0.0
+    ],
+    [
+     "2026-07-09",
+     1.75,
+     0.0
+    ],
+    [
+     "2027-01-09",
+     1.75,
+     0.0
+    ],
+    [
+     "2027-07-09",
+     1.75,
+     0.0
+    ],
+    [
+     "2028-01-09",
+     1.75,
+     3.571429
+    ],
+    [
+     "2028-07-09",
+     1.6875,
+     3.571429
+    ],
+    [
+     "2029-01-09",
+     1.625,
+     3.571429
+    ],
+    [
+     "2029-07-09",
+     1.5625,
+     3.571429
+    ],
+    [
+     "2030-01-09",
+     2.0893,
+     3.571429
+    ],
+    [
+     "2030-07-09",
+     2.0022,
+     3.571429
+    ],
+    [
+     "2031-01-09",
+     1.9152,
+     3.571429
+    ],
+    [
+     "2031-07-09",
+     1.8281,
+     3.571429
+    ],
+    [
+     "2032-01-09",
+     1.7411,
+     3.571429
+    ],
+    [
+     "2032-07-09",
+     1.654,
+     3.571429
+    ],
+    [
+     "2033-01-09",
+     1.567,
+     3.571429
+    ],
+    [
+     "2033-07-09",
+     1.4799,
+     3.571429
+    ],
+    [
+     "2034-01-09",
+     1.3929,
+     3.571429
+    ],
+    [
+     "2034-07-09",
+     1.3058,
+     3.571429
+    ],
+    [
+     "2035-01-09",
+     1.2188,
+     3.571429
+    ],
+    [
+     "2035-07-09",
+     1.1317,
+     3.571429
+    ],
+    [
+     "2036-01-09",
+     1.0446,
+     3.571429
+    ],
+    [
+     "2036-07-09",
+     0.9576,
+     3.571429
+    ],
+    [
+     "2037-01-09",
+     0.8705,
+     3.571429
+    ],
+    [
+     "2037-07-09",
+     0.7835,
+     3.571429
+    ],
+    [
+     "2038-01-09",
+     0.6964,
+     3.571429
+    ],
+    [
+     "2038-07-09",
+     0.6094,
+     3.571429
+    ],
+    [
+     "2039-01-09",
+     0.5223,
+     3.571429
+    ],
+    [
+     "2039-07-09",
+     0.4353,
+     3.571429
+    ],
+    [
+     "2040-01-09",
+     0.3482,
+     3.571429
+    ],
+    [
+     "2040-07-09",
+     0.2612,
+     3.571429
+    ],
+    [
+     "2041-01-09",
+     0.1741,
+     3.571429
+    ],
+    [
+     "2041-07-09",
+     0.0871,
+     3.571429
+    ]
+   ],
+   "source": "netfinance-curvas (github.com/lucasarrieta1), contrastado con la estructura del canje 2020: amortización suma 100 y Bonar = Global"
+  },
+  "GD29": {
+   "ley": "Extranjera (NY)",
+   "maturity": "2029-07-09",
+   "coupon_desc": "1,00% fijo, semestral (9/1 y 9/7)",
+   "amort_desc": "10 cuotas semestrales del 10% (9/1/2025 a 9/7/2029)",
+   "flows": [
+    [
+     "2021-07-09",
+     0.5,
+     0.0
+    ],
+    [
+     "2022-01-09",
+     0.5,
+     0.0
+    ],
+    [
+     "2022-07-09",
+     0.5,
+     0.0
+    ],
+    [
+     "2023-01-09",
+     0.5,
+     0.0
+    ],
+    [
+     "2023-07-09",
+     0.5,
+     0.0
+    ],
+    [
+     "2024-01-09",
+     0.5,
+     0.0
+    ],
+    [
+     "2024-07-09",
+     0.5,
+     0.0
+    ],
+    [
+     "2025-01-09",
+     0.5,
+     10.0
+    ],
+    [
+     "2025-07-09",
+     0.45,
+     10.0
+    ],
+    [
+     "2026-01-09",
+     0.4,
+     10.0
+    ],
+    [
+     "2026-07-09",
+     0.35,
+     10.0
+    ],
+    [
+     "2027-01-09",
+     0.3,
+     10.0
+    ],
+    [
+     "2027-07-09",
+     0.25,
+     10.0
+    ],
+    [
+     "2028-01-09",
+     0.2,
+     10.0
+    ],
+    [
+     "2028-07-09",
+     0.15,
+     10.0
+    ],
+    [
+     "2029-01-09",
+     0.1,
+     10.0
+    ],
+    [
+     "2029-07-09",
+     0.05,
+     10.0
+    ]
+   ],
+   "source": "netfinance-curvas (github.com/lucasarrieta1), contrastado con la estructura del canje 2020: amortización suma 100 y Bonar = Global"
+  },
+  "GD30": {
+   "ley": "Extranjera (NY)",
+   "maturity": "2030-07-09",
+   "coupon_desc": "Step-up 0,125/0,50/0,75/1,75%, semestral",
+   "amort_desc": "13 cuotas (1ª 4%, resto 8%), 9/7/2024 a 9/7/2030",
+   "flows": [
+    [
+     "2021-07-09",
+     0.0625,
+     0.0
+    ],
+    [
+     "2022-01-09",
+     0.25,
+     0.0
+    ],
+    [
+     "2022-07-09",
+     0.25,
+     0.0
+    ],
+    [
+     "2023-01-09",
+     0.25,
+     0.0
+    ],
+    [
+     "2023-07-09",
+     0.25,
+     0.0
+    ],
+    [
+     "2024-01-09",
+     0.375,
+     0.0
+    ],
+    [
+     "2024-07-09",
+     0.375,
+     4.0
+    ],
+    [
+     "2025-01-09",
+     0.36,
+     8.0
+    ],
+    [
+     "2025-07-09",
+     0.33,
+     8.0
+    ],
+    [
+     "2026-01-09",
+     0.3,
+     8.0
+    ],
+    [
+     "2026-07-09",
+     0.27,
+     8.0
+    ],
+    [
+     "2027-01-09",
+     0.24,
+     8.0
+    ],
+    [
+     "2027-07-09",
+     0.21,
+     8.0
+    ],
+    [
+     "2028-01-09",
+     0.42,
+     8.0
+    ],
+    [
+     "2028-07-09",
+     0.35,
+     8.0
+    ],
+    [
+     "2029-01-09",
+     0.28,
+     8.0
+    ],
+    [
+     "2029-07-09",
+     0.21,
+     8.0
+    ],
+    [
+     "2030-01-09",
+     0.14,
+     8.0
+    ],
+    [
+     "2030-07-09",
+     0.07,
+     8.0
+    ]
+   ],
+   "source": "netfinance-curvas (github.com/lucasarrieta1), contrastado con la estructura del canje 2020: amortización suma 100 y Bonar = Global"
+  },
+  "GD35": {
+   "ley": "Extranjera (NY)",
+   "maturity": "2035-07-09",
+   "coupon_desc": "Step-up hasta 5,00%, semestral",
+   "amort_desc": "10 cuotas semestrales del 10% (9/1/2031 a 9/7/2035)",
+   "flows": [
+    [
+     "2021-07-09",
+     0.0625,
+     0.0
+    ],
+    [
+     "2022-01-09",
+     0.5625,
+     0.0
+    ],
+    [
+     "2022-07-09",
+     0.5625,
+     0.0
+    ],
+    [
+     "2023-01-09",
+     0.75,
+     0.0
+    ],
+    [
+     "2023-07-09",
+     0.75,
+     0.0
+    ],
+    [
+     "2024-01-09",
+     1.8125,
+     0.0
+    ],
+    [
+     "2024-07-09",
+     1.8125,
+     0.0
+    ],
+    [
+     "2025-01-09",
+     2.0625,
+     0.0
+    ],
+    [
+     "2025-07-09",
+     2.0625,
+     0.0
+    ],
+    [
+     "2026-01-09",
+     2.0625,
+     0.0
+    ],
+    [
+     "2026-07-09",
+     2.0625,
+     0.0
+    ],
+    [
+     "2027-01-09",
+     2.0625,
+     0.0
+    ],
+    [
+     "2027-07-09",
+     2.0625,
+     0.0
+    ],
+    [
+     "2028-01-09",
+     2.375,
+     0.0
+    ],
+    [
+     "2028-07-09",
+     2.375,
+     0.0
+    ],
+    [
+     "2029-01-09",
+     2.5,
+     0.0
+    ],
+    [
+     "2029-07-09",
+     2.5,
+     0.0
+    ],
+    [
+     "2030-01-09",
+     2.5,
+     0.0
+    ],
+    [
+     "2030-07-09",
+     2.5,
+     0.0
+    ],
+    [
+     "2031-01-09",
+     2.5,
+     10.0
+    ],
+    [
+     "2031-07-09",
+     2.25,
+     10.0
+    ],
+    [
+     "2032-01-09",
+     2.0,
+     10.0
+    ],
+    [
+     "2032-07-09",
+     1.75,
+     10.0
+    ],
+    [
+     "2033-01-09",
+     1.5,
+     10.0
+    ],
+    [
+     "2033-07-09",
+     1.25,
+     10.0
+    ],
+    [
+     "2034-01-09",
+     1.0,
+     10.0
+    ],
+    [
+     "2034-07-09",
+     0.75,
+     10.0
+    ],
+    [
+     "2035-01-09",
+     0.5,
+     10.0
+    ],
+    [
+     "2035-07-09",
+     0.25,
+     10.0
+    ]
+   ],
+   "source": "netfinance-curvas (github.com/lucasarrieta1), contrastado con la estructura del canje 2020: amortización suma 100 y Bonar = Global"
+  },
+  "GD38": {
+   "ley": "Extranjera (NY)",
+   "maturity": "2038-01-09",
+   "coupon_desc": "Step-up hasta 5,00%, semestral",
+   "amort_desc": "22 cuotas semestrales iguales (9/7/2027 a 9/1/2038)",
+   "flows": [
+    [
+     "2021-07-09",
+     0.0625,
+     0.0
+    ],
+    [
+     "2022-01-09",
+     1.0,
+     0.0
+    ],
+    [
+     "2022-07-09",
+     1.0,
+     0.0
+    ],
+    [
+     "2023-01-09",
+     1.9375,
+     0.0
+    ],
+    [
+     "2023-07-09",
+     1.9375,
+     0.0
+    ],
+    [
+     "2024-01-09",
+     2.125,
+     0.0
+    ],
+    [
+     "2024-07-09",
+     2.125,
+     0.0
+    ],
+    [
+     "2025-01-09",
+     2.5,
+     0.0
+    ],
+    [
+     "2025-07-09",
+     2.5,
+     0.0
+    ],
+    [
+     "2026-01-09",
+     2.5,
+     0.0
+    ],
+    [
+     "2026-07-09",
+     2.5,
+     0.0
+    ],
+    [
+     "2027-01-09",
+     2.5,
+     0.0
+    ],
+    [
+     "2027-07-09",
+     2.5,
+     4.545455
+    ],
+    [
+     "2028-01-09",
+     2.3864,
+     4.545455
+    ],
+    [
+     "2028-07-09",
+     2.2727,
+     4.545455
+    ],
+    [
+     "2029-01-09",
+     2.1591,
+     4.545455
+    ],
+    [
+     "2029-07-09",
+     2.0455,
+     4.545455
+    ],
+    [
+     "2030-01-09",
+     1.9318,
+     4.545455
+    ],
+    [
+     "2030-07-09",
+     1.8182,
+     4.545455
+    ],
+    [
+     "2031-01-09",
+     1.7045,
+     4.545455
+    ],
+    [
+     "2031-07-09",
+     1.5909,
+     4.545455
+    ],
+    [
+     "2032-01-09",
+     1.4773,
+     4.545455
+    ],
+    [
+     "2032-07-09",
+     1.3636,
+     4.545455
+    ],
+    [
+     "2033-01-09",
+     1.25,
+     4.545455
+    ],
+    [
+     "2033-07-09",
+     1.1364,
+     4.545455
+    ],
+    [
+     "2034-01-09",
+     1.0227,
+     4.545455
+    ],
+    [
+     "2034-07-09",
+     0.9091,
+     4.545455
+    ],
+    [
+     "2035-01-09",
+     0.7955,
+     4.545455
+    ],
+    [
+     "2035-07-09",
+     0.6818,
+     4.545455
+    ],
+    [
+     "2036-01-09",
+     0.5682,
+     4.545455
+    ],
+    [
+     "2036-07-09",
+     0.4545,
+     4.545455
+    ],
+    [
+     "2037-01-09",
+     0.3409,
+     4.545455
+    ],
+    [
+     "2037-07-09",
+     0.2273,
+     4.545455
+    ],
+    [
+     "2038-01-09",
+     0.1136,
+     4.545455
+    ]
+   ],
+   "source": "netfinance-curvas (github.com/lucasarrieta1), contrastado con la estructura del canje 2020: amortización suma 100 y Bonar = Global"
+  },
+  "GD41": {
+   "ley": "Extranjera (NY)",
+   "maturity": "2041-07-09",
+   "coupon_desc": "Step-up hasta 4,875%, semestral",
+   "amort_desc": "28 cuotas semestrales iguales (9/1/2028 a 9/7/2041)",
+   "flows": [
+    [
+     "2021-07-09",
+     0.0625,
+     0.0
+    ],
+    [
+     "2022-01-09",
+     1.25,
+     0.0
+    ],
+    [
+     "2022-07-09",
+     1.25,
+     0.0
+    ],
+    [
+     "2023-01-09",
+     1.75,
+     0.0
+    ],
+    [
+     "2023-07-09",
+     1.75,
+     0.0
+    ],
+    [
+     "2024-01-09",
+     1.75,
+     0.0
+    ],
+    [
+     "2024-07-09",
+     1.75,
+     0.0
+    ],
+    [
+     "2025-01-09",
+     1.75,
+     0.0
+    ],
+    [
+     "2025-07-09",
+     1.75,
+     0.0
+    ],
+    [
+     "2026-01-09",
+     1.75,
+     0.0
+    ],
+    [
+     "2026-07-09",
+     1.75,
+     0.0
+    ],
+    [
+     "2027-01-09",
+     1.75,
+     0.0
+    ],
+    [
+     "2027-07-09",
+     1.75,
+     0.0
+    ],
+    [
+     "2028-01-09",
+     1.75,
+     3.571429
+    ],
+    [
+     "2028-07-09",
+     1.6875,
+     3.571429
+    ],
+    [
+     "2029-01-09",
+     1.625,
+     3.571429
+    ],
+    [
+     "2029-07-09",
+     1.5625,
+     3.571429
+    ],
+    [
+     "2030-01-09",
+     2.0893,
+     3.571429
+    ],
+    [
+     "2030-07-09",
+     2.0022,
+     3.571429
+    ],
+    [
+     "2031-01-09",
+     1.9152,
+     3.571429
+    ],
+    [
+     "2031-07-09",
+     1.8281,
+     3.571429
+    ],
+    [
+     "2032-01-09",
+     1.7411,
+     3.571429
+    ],
+    [
+     "2032-07-09",
+     1.654,
+     3.571429
+    ],
+    [
+     "2033-01-09",
+     1.567,
+     3.571429
+    ],
+    [
+     "2033-07-09",
+     1.4799,
+     3.571429
+    ],
+    [
+     "2034-01-09",
+     1.3929,
+     3.571429
+    ],
+    [
+     "2034-07-09",
+     1.3058,
+     3.571429
+    ],
+    [
+     "2035-01-09",
+     1.2188,
+     3.571429
+    ],
+    [
+     "2035-07-09",
+     1.1317,
+     3.571429
+    ],
+    [
+     "2036-01-09",
+     1.0446,
+     3.571429
+    ],
+    [
+     "2036-07-09",
+     0.9576,
+     3.571429
+    ],
+    [
+     "2037-01-09",
+     0.8705,
+     3.571429
+    ],
+    [
+     "2037-07-09",
+     0.7835,
+     3.571429
+    ],
+    [
+     "2038-01-09",
+     0.6964,
+     3.571429
+    ],
+    [
+     "2038-07-09",
+     0.6094,
+     3.571429
+    ],
+    [
+     "2039-01-09",
+     0.5223,
+     3.571429
+    ],
+    [
+     "2039-07-09",
+     0.4353,
+     3.571429
+    ],
+    [
+     "2040-01-09",
+     0.3482,
+     3.571429
+    ],
+    [
+     "2040-07-09",
+     0.2612,
+     3.571429
+    ],
+    [
+     "2041-01-09",
+     0.1741,
+     3.571429
+    ],
+    [
+     "2041-07-09",
+     0.0871,
+     3.571429
+    ]
+   ],
+   "source": "netfinance-curvas (github.com/lucasarrieta1), contrastado con la estructura del canje 2020: amortización suma 100 y Bonar = Global"
+  },
+  "GD46": {
+   "ley": "Extranjera (NY)",
+   "maturity": "2046-07-09",
+   "coupon_desc": "Step-up hasta 5,00%, semestral",
+   "amort_desc": "44 cuotas semestrales iguales (9/1/2025 a 9/7/2046)",
+   "flows": [
+    [
+     "2021-07-09",
+     0.0625,
+     0.0
+    ],
+    [
+     "2022-01-09",
+     0.5625,
+     0.0
+    ],
+    [
+     "2022-07-09",
+     0.5625,
+     0.0
+    ],
+    [
+     "2023-01-09",
+     0.75,
+     0.0
+    ],
+    [
+     "2023-07-09",
+     0.75,
+     0.0
+    ],
+    [
+     "2024-01-09",
+     1.8125,
+     0.0
+    ],
+    [
+     "2024-07-09",
+     1.8125,
+     0.0
+    ],
+    [
+     "2025-01-09",
+     2.0625,
+     2.272727
+    ],
+    [
+     "2025-07-09",
+     2.0156,
+     2.272727
+    ],
+    [
+     "2026-01-09",
+     1.9688,
+     2.272727
+    ],
+    [
+     "2026-07-09",
+     1.9219,
+     2.272727
+    ],
+    [
+     "2027-01-09",
+     1.875,
+     2.272727
+    ],
+    [
+     "2027-07-09",
+     1.8281,
+     2.272727
+    ],
+    [
+     "2028-01-09",
+     1.8892,
+     2.272727
+    ],
+    [
+     "2028-07-09",
+     1.8395,
+     2.272727
+    ],
+    [
+     "2029-01-09",
+     2.0455,
+     2.272727
+    ],
+    [
+     "2029-07-09",
+     1.9886,
+     2.272727
+    ],
+    [
+     "2030-01-09",
+     1.9318,
+     2.272727
+    ],
+    [
+     "2030-07-09",
+     1.875,
+     2.272727
+    ],
+    [
+     "2031-01-09",
+     1.8182,
+     2.272727
+    ],
+    [
+     "2031-07-09",
+     1.7614,
+     2.272727
+    ],
+    [
+     "2032-01-09",
+     1.7045,
+     2.272727
+    ],
+    [
+     "2032-07-09",
+     1.6477,
+     2.272727
+    ],
+    [
+     "2033-01-09",
+     1.5909,
+     2.272727
+    ],
+    [
+     "2033-07-09",
+     1.5341,
+     2.272727
+    ],
+    [
+     "2034-01-09",
+     1.4773,
+     2.272727
+    ],
+    [
+     "2034-07-09",
+     1.4205,
+     2.272727
+    ],
+    [
+     "2035-01-09",
+     1.3636,
+     2.272727
+    ],
+    [
+     "2035-07-09",
+     1.3068,
+     2.272727
+    ],
+    [
+     "2036-01-09",
+     1.25,
+     2.272727
+    ],
+    [
+     "2036-07-09",
+     1.1932,
+     2.272727
+    ],
+    [
+     "2037-01-09",
+     1.1364,
+     2.272727
+    ],
+    [
+     "2037-07-09",
+     1.0795,
+     2.272727
+    ],
+    [
+     "2038-01-09",
+     1.0227,
+     2.272727
+    ],
+    [
+     "2038-07-09",
+     0.9659,
+     2.272727
+    ],
+    [
+     "2039-01-09",
+     0.9091,
+     2.272727
+    ],
+    [
+     "2039-07-09",
+     0.8523,
+     2.272727
+    ],
+    [
+     "2040-01-09",
+     0.7955,
+     2.272727
+    ],
+    [
+     "2040-07-09",
+     0.7386,
+     2.272727
+    ],
+    [
+     "2041-01-09",
+     0.6818,
+     2.272727
+    ],
+    [
+     "2041-07-09",
+     0.625,
+     2.272727
+    ],
+    [
+     "2042-01-09",
+     0.5682,
+     2.272727
+    ],
+    [
+     "2042-07-09",
+     0.5114,
+     2.272727
+    ],
+    [
+     "2043-01-09",
+     0.4545,
+     2.272727
+    ],
+    [
+     "2043-07-09",
+     0.3977,
+     2.272727
+    ],
+    [
+     "2044-01-09",
+     0.3409,
+     2.272727
+    ],
+    [
+     "2044-07-09",
+     0.2841,
+     2.272727
+    ],
+    [
+     "2045-01-09",
+     0.2273,
+     2.272727
+    ],
+    [
+     "2045-07-09",
+     0.1705,
+     2.272727
+    ],
+    [
+     "2046-01-09",
+     0.1136,
+     2.272727
+    ],
+    [
+     "2046-07-09",
+     0.0568,
+     2.272727
+    ]
+   ],
+   "source": "netfinance-curvas (github.com/lucasarrieta1), contrastado con la estructura del canje 2020: amortización suma 100 y Bonar = Global"
+  },
+  "BPOA7": {
+   "ley": "BCRA BOPREAL Serie 1-A",
+   "maturity": "2027-10-31",
+   "coupon_desc": "5,00% anual, semestral (30/4 y 31/10)",
+   "amort_desc": "50% 30/4/2027 + 50% 31/10/2027",
+   "flows": [
+    [
+     "2024-10-31",
+     2.5,
+     0.0
+    ],
+    [
+     "2025-04-30",
+     2.5,
+     0.0
+    ],
+    [
+     "2025-10-31",
+     2.5,
+     0.0
+    ],
+    [
+     "2026-04-30",
+     2.5,
+     0.0
+    ],
+    [
+     "2026-10-31",
+     2.5,
+     0.0
+    ],
+    [
+     "2027-04-30",
+     2.5,
+     50.0
+    ],
+    [
+     "2027-10-31",
+     1.25,
+     50.0
+    ]
+   ],
+   "source": "netfinance-curvas (github.com/lucasarrieta1), contrastado con la estructura del canje 2020: amortización suma 100 y Bonar = Global"
+  },
+  "BPOB7": {
+   "ley": "BCRA BOPREAL Serie 1-B",
+   "maturity": "2027-10-31",
+   "coupon_desc": "5,00% anual, semestral (30/4 y 31/10)",
+   "amort_desc": "50% 30/4/2027 + 50% 31/10/2027",
+   "flows": [
+    [
+     "2024-10-31",
+     2.5,
+     0.0
+    ],
+    [
+     "2025-04-30",
+     2.5,
+     0.0
+    ],
+    [
+     "2025-10-31",
+     2.5,
+     0.0
+    ],
+    [
+     "2026-04-30",
+     2.5,
+     0.0
+    ],
+    [
+     "2026-10-31",
+     2.5,
+     0.0
+    ],
+    [
+     "2027-04-30",
+     2.5,
+     50.0
+    ],
+    [
+     "2027-10-31",
+     1.25,
+     50.0
+    ]
+   ],
+   "source": "netfinance-curvas (github.com/lucasarrieta1), contrastado con la estructura del canje 2020: amortización suma 100 y Bonar = Global"
+  },
+  "BPOC7": {
+   "ley": "BCRA BOPREAL Serie 1-C",
+   "maturity": "2027-10-31",
+   "coupon_desc": "5,00% anual, semestral (30/4 y 31/10)",
+   "amort_desc": "50% 30/4/2027 + 50% 31/10/2027",
+   "flows": [
+    [
+     "2024-10-31",
+     2.5,
+     0.0
+    ],
+    [
+     "2025-04-30",
+     2.5,
+     0.0
+    ],
+    [
+     "2025-10-31",
+     2.5,
+     0.0
+    ],
+    [
+     "2026-04-30",
+     2.5,
+     0.0
+    ],
+    [
+     "2026-10-31",
+     2.5,
+     0.0
+    ],
+    [
+     "2027-04-30",
+     2.5,
+     50.0
+    ],
+    [
+     "2027-10-31",
+     1.25,
+     50.0
+    ]
+   ],
+   "source": "netfinance-curvas (github.com/lucasarrieta1), contrastado con la estructura del canje 2020: amortización suma 100 y Bonar = Global"
+  },
+  "BPOD7": {
+   "ley": "BCRA BOPREAL Serie 1-D",
+   "maturity": "2027-10-31",
+   "coupon_desc": "5,00% anual, semestral (30/4 y 31/10)",
+   "amort_desc": "50% 30/4/2027 + 50% 31/10/2027",
+   "flows": [
+    [
+     "2024-10-31",
+     2.5,
+     0.0
+    ],
+    [
+     "2025-04-30",
+     2.5,
+     0.0
+    ],
+    [
+     "2025-10-31",
+     2.5,
+     0.0
+    ],
+    [
+     "2026-04-30",
+     2.5,
+     0.0
+    ],
+    [
+     "2026-10-31",
+     2.5,
+     0.0
+    ],
+    [
+     "2027-04-30",
+     2.5,
+     50.0
+    ],
+    [
+     "2027-10-31",
+     1.25,
+     50.0
+    ]
+   ],
+   "source": "netfinance-curvas (github.com/lucasarrieta1), contrastado con la estructura del canje 2020: amortización suma 100 y Bonar = Global"
+  },
+  "BPOA8": {
+   "ley": "BCRA BOPREAL Serie 4-A",
+   "maturity": "2028-10-31",
+   "coupon_desc": "3,00% anual, semestral (30/4 y 31/10)",
+   "amort_desc": "Íntegra al vencimiento (bullet)",
+   "flows": [
+    [
+     "2025-10-31",
+     1.5,
+     0.0
+    ],
+    [
+     "2026-04-30",
+     1.5,
+     0.0
+    ],
+    [
+     "2026-10-31",
+     1.5,
+     0.0
+    ],
+    [
+     "2027-04-30",
+     1.5,
+     0.0
+    ],
+    [
+     "2027-10-31",
+     1.5,
+     0.0
+    ],
+    [
+     "2028-04-30",
+     1.5,
+     0.0
+    ],
+    [
+     "2028-10-31",
+     1.5,
+     100.0
+    ]
+   ],
+   "source": "netfinance-curvas (github.com/lucasarrieta1), contrastado con la estructura del canje 2020: amortización suma 100 y Bonar = Global"
+  },
+  "BPOB8": {
+   "ley": "BCRA BOPREAL Serie 4-B",
+   "maturity": "2028-10-31",
+   "coupon_desc": "3,00% anual, semestral (30/4 y 31/10)",
+   "amort_desc": "Íntegra al vencimiento (bullet)",
+   "flows": [
+    [
+     "2025-10-31",
+     1.5,
+     0.0
+    ],
+    [
+     "2026-04-30",
+     1.5,
+     0.0
+    ],
+    [
+     "2026-10-31",
+     1.5,
+     0.0
+    ],
+    [
+     "2027-04-30",
+     1.5,
+     0.0
+    ],
+    [
+     "2027-10-31",
+     1.5,
+     0.0
+    ],
+    [
+     "2028-04-30",
+     1.5,
+     0.0
+    ],
+    [
+     "2028-10-31",
+     1.5,
+     100.0
+    ]
+   ],
+   "source": "netfinance-curvas (github.com/lucasarrieta1), contrastado con la estructura del canje 2020: amortización suma 100 y Bonar = Global"
+  }
+ }
+}
