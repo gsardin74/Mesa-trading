@@ -25,7 +25,7 @@ Convenciones:
 import argparse, json, math, copy, sys
 import datetime as dt
 
-ENGINE_VERSION = "1.3"
+ENGINE_VERSION = "1.4"
 DERIV = {"cfd", "fx_cfd"}
 EPS = 1e-9
 
@@ -1155,15 +1155,44 @@ def cmd_carry(a):
     elif cer_real is None or not cer_tk:
         warn.append("sin bono CER comparable: se evalúa sólo la tasa fija")
     real_ok = True if real is None else real >= min_real
-    on = spread >= cfg["min_spread_monthly"] and rp_ok and real_ok
+    v3 = i.get("exp_deval_ref") not in (None, "")
+    if v3:
+        # carry_v3: devaluación de referencia independiente del mercado (inflación esperada local - EE.UU.),
+        # la implícita del mercado como control, mínimo = costo ida y vuelta por mes + premio, y freno por suba reciente del dólar
+        ref = float(i["exp_deval_ref"])
+        mkt = i.get("exp_deval_market")
+        mkt = float(mkt) if mkt not in (None, "") else dev
+        exp_ret = (1 + tem) if choice == "fija" else (1 + (cer_nominal if cer_nominal is not None else tem))
+        spread = exp_ret - 1 - ref
+        spread_mkt = exp_ret - 1 - mkt
+        months = max(float(i.get("months_to_maturity") or 4), 0.5)
+        hurdle = float(i.get("rt_cost_pct") or 0) / 100 / months + cfg.get("premium_monthly", 0.0025)
+        fx20 = i.get("fx_chg_20d")
+        fx_ok = True if fx20 in (None, "") else float(fx20) <= cfg.get("max_fx_chg_20d", 0.03)
+        if fx20 in (None, ""):
+            warn.append("sin variación del A3500 en 20 ruedas: no se evalúa el freno cambiario")
+        if not i.get("rt_cost_pct"):
+            warn.append("sin costo ida y vuelta: el mínimo es sólo el premio")
+        on = spread >= hurdle and spread_mkt >= 0 and fx_ok and rp_ok and real_ok
+    else:
+        on = spread >= cfg["min_spread_monthly"] and rp_ok and real_ok
     w = {tk: 1.0} if on else {}
     meta = {i["ticker"]: {"asset_class": cfg["asset_class"], "ccy": "ARS", "multiplier": float(i.get("multiplier", 0.01))}}
     if cer_tk:
         meta[cer_tk] = {"asset_class": cfg.get("cer_asset_class", "bond"), "ccy": "ARS", "multiplier": float(i.get("cer_multiplier", 0.01))}
-    rule = ("carry_v2: en pesos si el spread en USD (rendimiento esperado - devaluación esperada) >= %.2f%% mensual, la tasa real ex-ante >= %.2f%% mensual "
-            "y el riesgo país no sube > %s pb en 4 semanas; fija salvo que la inflación esperada supere la breakeven fija/CER menos %.2f%%, en cuyo caso CER"
-            % (cfg["min_spread_monthly"] * 100, min_real * 100, cfg["max_rp_change_bp"], margin * 100))
-    jdump({"engine_version": ENGINE_VERSION, "rule_version": "carry_v2", "rule": rule,
+    if v3:
+        rule = ("carry_v3: en pesos si (a) rendimiento esperado - devaluación de referencia (inflación esperada local - EE.UU.) >= costo ida y vuelta por mes + %.2f%%, "
+                "(b) no rinde menos que la devaluación implícita del mercado, (c) tasa real ex-ante >= %.2f%% mensual, (d) el A3500 no subió más de %.1f%% en 20 ruedas "
+                "y (e) el riesgo país no sube > %s pb en 4 semanas; fija salvo que la inflación esperada supere la breakeven fija/CER menos %.2f%%, en cuyo caso CER"
+                % (cfg.get("premium_monthly", 0.0025) * 100, min_real * 100, cfg.get("max_fx_chg_20d", 0.03) * 100, cfg["max_rp_change_bp"], margin * 100))
+        extra = {"spread_ref": rnd(spread, 5), "spread_market": rnd(spread_mkt, 5), "hurdle_monthly": rnd(hurdle, 5), "fx_ok": fx_ok,
+                 "exp_deval_ref": float(i["exp_deval_ref"]), "exp_deval_market": mkt}
+    else:
+        rule = ("carry_v2: en pesos si el spread en USD (rendimiento esperado - devaluación esperada) >= %.2f%% mensual, la tasa real ex-ante >= %.2f%% mensual "
+                "y el riesgo país no sube > %s pb en 4 semanas; fija salvo que la inflación esperada supere la breakeven fija/CER menos %.2f%%, en cuyo caso CER"
+                % (cfg["min_spread_monthly"] * 100, min_real * 100, cfg["max_rp_change_bp"], margin * 100))
+        extra = {}
+    jdump({"engine_version": ENGINE_VERSION, "rule_version": "carry_v3" if v3 else "carry_v2", "rule": rule, **extra,
            "spread_monthly": rnd(spread, 5), "spread_usd_fija": rnd(spread_fija, 5), "spread_usd_cer": rnd(spread_cer, 5),
            "real_rate_monthly": rnd(real, 5), "real_ok": real_ok, "breakeven_infl_monthly": rnd(be, 5), "exp_infl_monthly": infl,
            "choice": choice, "rp_ok": rp_ok, "on": on, "weights": w, "cash_weight": 0.0 if on else 1.0, "meta": meta, "warnings": warn}, a.out)

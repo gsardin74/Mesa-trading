@@ -1,22 +1,123 @@
 {
-  "_doc": "Estrategias reglables pre-registradas. Las reglas quedan congeladas por versión: cambiar una regla es una estrategia nueva (id nuevo), no una edición. El registro forward arranca en forward_start y se recalcula todos los días con los datos realizados.",
-  "forward_start": "2026-12-07",
-  "initial_capital": 10000,
-  "strategies": [
-    {"id": "trend_multi_v1", "name": "Tendencia multi-activo", "family": "tendencia", "freq": "weekly", "venue": "Cocos (CEDEAR D) + Binance",
-     "assets": ["SPY", "QQQ", "IWM", "EEM", "GLD", "TLT", "BTC"],
-     "rule": "Viernes al cierre: largo en cada activo si el cierre semanal supera su media de 40 semanas y el momentum 12-1 es positivo; peso 1/7 × min(1,5; 12% / vol anual de 26 semanas). Se ejecuta en la apertura del lunes. Costos de CEDEAR en Cocos y spot en Binance. Es la cartera de comparación del charter (sección 14)."},
-    {"id": "rsi2_us_v1", "name": "Reversión RSI(2) S&P y Nasdaq", "family": "reversion", "freq": "daily", "venue": "Exness (CFD US500 y USTEC)",
-     "assets": ["SPY", "QQQ"],
-     "rule": "Diario: si el cierre está sobre la media de 200 ruedas y el RSI(2) < 10, comprar 50% del capital en ese índice en la apertura siguiente; salir en la apertura siguiente a un cierre sobre la media de 5 ruedas o a las 10 ruedas. Connors (2008). CFD en Exness, sin financiación (swap-free)."},
-    {"id": "sector_mom_v1", "name": "Rotación sectorial por momentum", "family": "tendencia", "freq": "monthly", "venue": "Cocos (CEDEAR D)",
-     "assets": ["XLK", "XLF", "XLE", "XLV", "XLI", "XLY", "XLP", "XLU", "XLB", "XLC", "XLRE"],
-     "rule": "Último día hábil del mes: los 3 sectores SPDR con mayor retorno 12-1 (12 meses sin el último), un tercio cada uno, sólo si el SPY cierra sobre su media de 200 ruedas; si no, cash. Ejecución en la apertura siguiente. Costos de CEDEAR en Cocos."},
-    {"id": "crypto_trend_v1", "name": "Tendencia cripto", "family": "tendencia", "freq": "daily", "venue": "Binance",
-     "assets": ["BTC", "ETH"],
-     "rule": "Diario (UTC): largo 50% en cada activo si el cierre supera su media de 50 días y la de 50 supera la de 200; si no, ese 50% en cash. Ejecución en la apertura siguiente. Spot en Binance."},
-    {"id": "ar_mom_v1", "name": "Momentum panel líder (USD)", "family": "tendencia", "freq": "monthly", "venue": "Cocos",
-     "assets": ["GGAL", "YPFD", "PAMP", "BMA", "TXAR", "ALUA", "CEPU", "TGSU2", "TGNO4", "COME", "CRES", "EDN", "LOMA", "SUPV", "BYMA", "VALO", "IRSA", "METR", "TECO2", "TRAN", "BBAR", "MIRG", "HARG", "CVH"],
-     "rule": "Último día hábil del mes: precios en USD (pesos / MEP del día); las 3 acciones del panel líder con mayor retorno de 6 meses sin el último mes, si es positivo, un tercio cada una; el resto en cash. Ejecución en la apertura siguiente. Costos de Cocos más conversión MEP."}
-  ]
+    "_doc": "Estrategias reglables pre-registradas. Las reglas quedan congeladas por versión: cambiar una regla es una estrategia nueva (id nuevo), no una edición. El registro forward arranca en forward_start y se recalcula todos los días con los datos realizados.",
+    "forward_start": "2026-12-07",
+    "initial_capital": 10000,
+    "strategies": [
+        {
+            "id": "lrs_v1",
+            "name": "Núcleo: índice con filtro de tendencia, 1,5x",
+            "family": "tendencia",
+            "freq": "daily",
+            "venue": "Exness (CFD US500 y USTEC, swap-free)",
+            "assets": [
+                "SPY",
+                "QQQ"
+            ],
+            "status": "activa",
+            "rule": "Diario: para S&P 500 (US500, proxy SPY) y Nasdaq 100 (USTEC, proxy QQQ), mitad del capital en cada uno. Si el cierre supera su media de 200 ruedas, nocional de 1,5 veces esa mitad (0,75 del capital por índice); si no, esa mitad en cash. Ejecución en la apertura siguiente; rebalanceo del nocional si se desvía más de 2% del capital. CFD en Exness swap-free: sin costo de financiación (supuesto a confirmar en la especificación de la cuenta). Registrada el 2026-12-07 (Gayed y Bilello 2016; backtest S&P 1928-2026 de la mesa)."
+        },
+        {
+            "id": "trend_multi_v1",
+            "name": "Tendencia multi-activo",
+            "family": "tendencia",
+            "freq": "weekly",
+            "venue": "Cocos (CEDEAR D) + Binance",
+            "assets": [
+                "SPY",
+                "QQQ",
+                "IWM",
+                "EEM",
+                "GLD",
+                "TLT",
+                "BTC"
+            ],
+            "rule": "Viernes al cierre: largo en cada activo si el cierre semanal supera su media de 40 semanas y el momentum 12-1 es positivo; peso 1/7 × min(1,5; 12% / vol anual de 26 semanas). Se ejecuta en la apertura del lunes. Costos de CEDEAR en Cocos y spot en Binance. Es la cartera de comparación del charter (sección 14).",
+            "status": "activa"
+        },
+        {
+            "id": "rsi2_us_v1",
+            "name": "Reversión RSI(2) S&P y Nasdaq",
+            "family": "reversion",
+            "freq": "daily",
+            "venue": "Exness (CFD US500 y USTEC)",
+            "assets": [
+                "SPY",
+                "QQQ"
+            ],
+            "rule": "Diario: si el cierre está sobre la media de 200 ruedas y el RSI(2) < 10, comprar 50% del capital en ese índice en la apertura siguiente; salir en la apertura siguiente a un cierre sobre la media de 5 ruedas o a las 10 ruedas. Connors (2008). CFD en Exness, sin financiación (swap-free).",
+            "status": "activa"
+        },
+        {
+            "id": "sector_mom_v1",
+            "name": "Rotación sectorial por momentum",
+            "family": "tendencia",
+            "freq": "monthly",
+            "venue": "Cocos (CEDEAR D)",
+            "assets": [
+                "XLK",
+                "XLF",
+                "XLE",
+                "XLV",
+                "XLI",
+                "XLY",
+                "XLP",
+                "XLU",
+                "XLB",
+                "XLC",
+                "XLRE"
+            ],
+            "rule": "Último día hábil del mes: los 3 sectores SPDR con mayor retorno 12-1 (12 meses sin el último), un tercio cada uno, sólo si el SPY cierra sobre su media de 200 ruedas; si no, cash. Ejecución en la apertura siguiente. Costos de CEDEAR en Cocos.",
+            "status": "control",
+            "status_note": "Desde 2026-12-07 no se opera: queda como control sin costo (backtest con pérdida o muy por debajo de su referencia después de costos). Se mantiene el registro forward."
+        },
+        {
+            "id": "crypto_trend_v1",
+            "name": "Tendencia cripto",
+            "family": "tendencia",
+            "freq": "daily",
+            "venue": "Binance",
+            "assets": [
+                "BTC",
+                "ETH"
+            ],
+            "rule": "Diario (UTC): largo 50% en cada activo si el cierre supera su media de 50 días y la de 50 supera la de 200; si no, ese 50% en cash. Ejecución en la apertura siguiente. Spot en Binance.",
+            "status": "activa"
+        },
+        {
+            "id": "ar_mom_v1",
+            "name": "Momentum panel líder (USD)",
+            "family": "tendencia",
+            "freq": "monthly",
+            "venue": "Cocos",
+            "assets": [
+                "GGAL",
+                "YPFD",
+                "PAMP",
+                "BMA",
+                "TXAR",
+                "ALUA",
+                "CEPU",
+                "TGSU2",
+                "TGNO4",
+                "COME",
+                "CRES",
+                "EDN",
+                "LOMA",
+                "SUPV",
+                "BYMA",
+                "VALO",
+                "IRSA",
+                "METR",
+                "TECO2",
+                "TRAN",
+                "BBAR",
+                "MIRG",
+                "HARG",
+                "CVH"
+            ],
+            "rule": "Último día hábil del mes: precios en USD (pesos / MEP del día); las 3 acciones del panel líder con mayor retorno de 6 meses sin el último mes, si es positivo, un tercio cada una; el resto en cash. Ejecución en la apertura siguiente. Costos de Cocos más conversión MEP.",
+            "status": "control",
+            "status_note": "Desde 2026-12-07 no se opera: queda como control sin costo (backtest con pérdida o muy por debajo de su referencia después de costos). Se mantiene el registro forward."
+        }
+    ]
 }

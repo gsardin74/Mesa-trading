@@ -148,6 +148,15 @@ def w_rsi2(st, day):
     return w
 
 
+def w_lrs(st, day):
+    w = {}
+    for sym in st["assets"]:
+        c = [b["c"] for d, b in sorted(st["px"][sym].items()) if d <= day]
+        if len(c) >= 200 and c[-1] > sma(c, 200):
+            w[sym] = 0.75  # 1,5x sobre la mitad del capital
+    return w
+
+
 def w_sector(st, day):
     spy = [b["c"] for d, b in sorted(st["bench"].items()) if d <= day]
     if len(spy) < 200 or spy[-1] <= sma(spy, 200):
@@ -182,9 +191,9 @@ def w_armom(st, day):
     return {s: 1 / 3 for s in top}
 
 
-RULES = {"trend_multi_v1": (w_trend, {"BTC": "crypto"}, "us"), "rsi2_us_v1": (w_rsi2, {}, "us"), "sector_mom_v1": (w_sector, {}, "us"),
+RULES = {"lrs_v1": (w_lrs, {}, "us"), "trend_multi_v1": (w_trend, {"BTC": "crypto"}, "us"), "rsi2_us_v1": (w_rsi2, {}, "us"), "sector_mom_v1": (w_sector, {}, "us"),
          "crypto_trend_v1": (w_crypto, {}, "crypto"), "ar_mom_v1": (w_armom, {}, "ar_usd")}
-COST_KEY = {"trend_multi_v1": lambda s: ("crypto", "Binance", "USD") if s == "BTC" else ("cedear", "Cocos", "USD"),
+COST_KEY = {"lrs_v1": lambda s: ("cfd", "Exness", "USD"), "trend_multi_v1": lambda s: ("crypto", "Binance", "USD") if s == "BTC" else ("cedear", "Cocos", "USD"),
             "rsi2_us_v1": lambda s: ("cfd", "Exness", "USD"), "sector_mom_v1": lambda s: ("cedear", "Cocos", "USD"),
             "crypto_trend_v1": lambda s: ("crypto", "Binance", "USD"), "ar_mom_v1": lambda s: ("stock_ar", "Cocos", "ARS")}
 
@@ -308,7 +317,7 @@ def main():
             return [(d, round((bench[d]["c"] / b0 - 1) * 100, 3)) for d, _ in hist if d in bench and b0]
         last_day = cal[-1]
         now_w = fn(dict(st, hold={}), last_day) if sid != "rsi2_us_v1" else None
-        rec = {"id": sid, "name": cfg["name"], "family": cfg["family"], "freq": cfg["freq"], "venue": cfg["venue"], "rule": cfg["rule"],
+        rec = {"id": sid, "name": cfg["name"], "status": cfg.get("status", "activa"), "status_note": cfg.get("status_note"), "family": cfg["family"], "freq": cfg["freq"], "venue": cfg["venue"], "rule": cfg["rule"],
                "assets": assets, "missing": missing, "asof": last_day, "forward_start": FWD,
                "backtest": metrics(bt, bt_trades),
                "backtest_curve": [(d, round((v / INIT - 1) * 100, 2)) for d, v in weekly(bt)],
@@ -323,7 +332,7 @@ def main():
                "engine_version": E.ENGINE_VERSION, "params_version": P.d.get("version")}
         with open(os.path.join(A.data, "strategies", sid + ".json"), "w") as f:
             json.dump(rec, f, ensure_ascii=False, separators=(",", ":"))
-        index.append({k: rec[k] for k in ("id", "name", "family", "freq", "venue", "rule", "asof", "forward_start", "backtest", "forward",
+        index.append({k: rec[k] for k in ("id", "name", "status", "status_note", "family", "freq", "venue", "rule", "asof", "forward_start", "backtest", "forward",
                                           "positions_now", "signal_now", "missing")} |
                      {"forward_cum_pct": rec["forward_curve"][-1][1] if rec["forward_curve"] else 0.0,
                       "bench_cum_pct": rec["forward_bench"][-1][1] if rec["forward_bench"] else 0.0})

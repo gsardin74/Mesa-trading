@@ -200,6 +200,15 @@ assert m3["choice"] == "cer" and m3["weights"] == {"TZXY7": 1.0} and m3["on"], m
 assert abs(m3["spread_monthly"] - ((1.004 * 1.018 - 1) - 0.01)) < 1e-5
 m4 = run("carry", "--inputs", w("m4.json", base), "--params", P)
 assert m4["on"] and m4["warnings"], m4  # sin inflación: regla en USD y advertencia
+# N. carry_v3: referencia independiente, control de mercado, costo por mes y freno cambiario
+v3b = dict(base, tem_monthly=0.0223, exp_infl_monthly=0.01774, exp_deval_ref=0.0158, exp_deval_market=0.021, rt_cost_pct=1.9, months_to_maturity=4.7, rp_change_4w_bp=-16)
+n1 = run("carry", "--inputs", w("n1.json", dict(v3b, fx_chg_20d=0.045)), "--params", P)
+assert n1["rule_version"] == "carry_v3" and not n1["on"] and not n1["fx_ok"] and n1["spread_market"] > 0, n1  # dólar +4,5% en 20 ruedas: no
+n2 = run("carry", "--inputs", w("n2.json", dict(v3b, fx_chg_20d=0.01, exp_deval_ref=0.012)), "--params", P)
+assert n2["on"] and abs(n2["hurdle_monthly"] - (0.019 / 4.7 + 0.0025)) < 1e-5, n2
+n3 = run("carry", "--inputs", w("n3.json", dict(v3b, fx_chg_20d=0.01, exp_deval_ref=0.012, exp_deval_market=0.025)), "--params", P)
+assert not n3["on"] and n3["spread_market"] < 0, n3  # rinde menos que la devaluación que descuenta el mercado: no
+print("N ok: carry_v3 freno cambiario, mínimo %.4f, control de mercado" % n2["hurdle_monthly"])
 print("M ok: carry_v2 tasa real %s / fija %s / CER %s / sin dato %s" % (m1["real_rate_monthly"], m2["breakeven_infl_monthly"], m3["choice"], m4["warnings"][0][:30]))
 ind = run("indicators", "--closes", w("cl.json", hist["SPY"]), "--freq", "weekly")
 print("indicators ok:", {k: ind[k] for k in ("n_obs", "sma_long", "mom_12_1", "vol_ann", "trend_on")})
@@ -285,4 +294,4 @@ o4 = stepL(dict(ordL, stop=97.0), [{"date": "2026-12-07", "o": 101, "h": 102, "l
 r4 = [(l["reason"], round(l["px"], 4)) for l in o4["ledger"]]
 assert r4 == [("entry", 100.0), ("stop", round(97 * (1 - slipL), 4))], r4
 print("L ok: OHLC -> límite tocado, gap a favor, T1/T2 parciales y stop el mismo día:", r1, r2, r3, r4)
-print("TODOS LOS TESTS OK (incl. K, L y M)")
+print("TODOS LOS TESTS OK (incl. K, L, M y N)")

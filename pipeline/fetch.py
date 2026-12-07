@@ -412,7 +412,8 @@ def binance_daily(symbol, start="2017-08-17"):
         for k in j:
             d = dt.datetime.fromtimestamp(k[0] / 1000, dt.timezone.utc).date()
             if d < TODAY:  # sólo velas cerradas
-                out.append({"date": d.isoformat(), "o": float(k[1]), "h": float(k[2]), "l": float(k[3]), "c": float(k[4]), "v": float(k[5])})
+                out.append({"date": d.isoformat(), "o": float(k[1]), "h": float(k[2]), "l": float(k[3]), "c": float(k[4]), "v": float(k[5]),
+                            "tb": float(k[9]), "n": int(k[8])})  # tb = volumen comprador agresor (taker buy), n = cantidad de operaciones
         if len(j) < 1000:
             break
         t = j[-1][0] + 86400000
@@ -685,15 +686,22 @@ def main():
 
     if a.mode == "full":
         # EE.UU. OHLC
-        yrs = lambda s: 6 if len(rcsv(out, "hist/us/%s.csv" % s)) < 250 else 0.3
+        usmeta = rjson(out, "hist/us_meta.json", {}) or {}
+
+        def yrs(s):  # una vez, historia larga (hasta 16 años); después, incremental
+            if not (usmeta.get(s) or {}).get("deep"):
+                usmeta[s] = {"deep": TODAY.isoformat()}
+                return 16
+            return 0.3 if len(rcsv(out, "hist/us/%s.csv" % s)) >= 250 else 16
         for sym in uni["us_etfs"]:
             rows = source("nasdaq_hist:" + sym, nasdaq_hist, sym, "etf", yrs(sym))
             if rows:
-                wcsv(out, "hist/us/%s.csv" % sym, merge_hist(rcsv(out, "hist/us/%s.csv" % sym), rows, 1600), ["date", "o", "h", "l", "c", "v"])
+                wcsv(out, "hist/us/%s.csv" % sym, merge_hist(rcsv(out, "hist/us/%s.csv" % sym), rows, 4200), ["date", "o", "h", "l", "c", "v"])
         for sym in uni["us_stocks"]:
             rows = source("nasdaq_hist:" + sym, nasdaq_hist, sym, "stocks", yrs(sym))
             if rows:
-                wcsv(out, "hist/us/%s.csv" % sym, merge_hist(rcsv(out, "hist/us/%s.csv" % sym), rows, 1600), ["date", "o", "h", "l", "c", "v"])
+                wcsv(out, "hist/us/%s.csv" % sym, merge_hist(rcsv(out, "hist/us/%s.csv" % sym), rows, 4200), ["date", "o", "h", "l", "c", "v"])
+        wjson(out, "hist/us_meta.json", usmeta)
         # BYMA OHLC (fijos + dinámicos por volumen)
         meta = {}
         ar_list = [("stocks", s) for s in uni["ar_stocks"]] + [("bonds", s) for s in uni["ar_bonds"]]
@@ -814,12 +822,22 @@ def main():
                 wjson(out, "quotes/ar_curves.json", curves)
         except Exception as e:  # noqa: BLE001
             MANIFEST["ar_curves"] = {"ok": False, "ts": STAMP, "error": repr(e)[:240]}
+        # capa técnica (indicadores, VWAP anclado, perfil de volumen, estructura, flujo de órdenes)
+        tech_ok = False
+        try:
+            import importlib.util
+            spec_t = importlib.util.spec_from_file_location("technicals", os.path.join(os.path.dirname(os.path.abspath(__file__)), "technicals.py"))
+            tmod = importlib.util.module_from_spec(spec_t)
+            spec_t.loader.exec_module(tmod)
+            tech_ok = True
+        except Exception as e:  # noqa: BLE001
+            MANIFEST["technicals"] = {"ok": False, "ts": STAMP, "error": repr(e)[:240]}
         # cripto OHLC: Binance (el venue que operamos, historia desde 2017); Kraken si Binance falla
         cmeta = rjson(out, "hist/crypto_meta.json", {}) or {}
         for k, pair in uni["crypto"].items():
             rows = source("binance_daily:" + k, binance_daily, k + "USDT")
             if rows:
-                wcsv(out, "hist/crypto/%s.csv" % k, rows, ["date", "o", "h", "l", "c", "v"])
+                wcsv(out, "hist/crypto/%s.csv" % k, rows, ["date", "o", "h", "l", "c", "v", "tb", "n"])
                 cmeta[k] = {"src": "Binance spot %sUSDT (data-api.binance.vision)" % k, "from": rows[0]["date"]}
                 continue
             rows = source("kraken_ohlc:" + k, kraken_ohlc, pair)
@@ -829,6 +847,32 @@ def main():
                 wcsv(out, "hist/crypto/%s.csv" % k, merge_hist(base, rows, 1500), ["date", "o", "h", "l", "c", "v"])
                 cmeta[k] = {"src": "Kraken %s" % pair, "from": None}
         wjson(out, "hist/crypto_meta.json", cmeta)
+        if tech_ok:
+            tech = source("technicals", tmod.build, out, q)
+            if tech:
+                tech["asof"] = STAMP
+                wjson(out, "quotes/technicals.json", tech)
+                keys = ["SPY.US", "QQQ.US", "IWM.US", "DIA.US", "EEM.US", "GLD.US", "SLV.US", "TLT.US", "IEF.US", "HYG.US", "UUP.US", "USO.US", "SMH.US",
+                        "XLK.US", "XLF.US", "XLE.US", "XLV.US", "XLI.US", "XLY.US", "XLP.US", "XLU.US", "XLB.US", "XLC.US", "XLRE.US",
+                        "MSFT.US", "AAPL.US", "NVDA.US", "AMZN.US", "GOOGL.US", "META.US", "TSLA.US", "MELI.US",
+                        "GGAL", "YPFD", "PAMP", "BMA", "TXAR", "ALUA", "CEPU", "TGSU2", "LOMA", "SUPV", "BBAR", "VIST",
+                        "AL30D", "GD30D", "AL35D", "GD35D", "AE38D", "GD38D", "AL41D", "GD41D", "GD46D", "BTC", "ETH", "SOL"]
+                fields = ("date", "close", "trend_score", "weekly_trend", "structure", "rsi14", "adx14", "vs_ema50_pct", "vs_ema200_pct", "atr14_pct",
+                          "from_high_52w_pct", "rs_3m_pct", "rel_volume", "support", "resistance", "setups", "book_imbalance")
+                summ = {}
+                for k in keys:
+                    a = tech["instruments"].get(k)
+                    if a and "error" not in a:
+                        e = {f: a.get(f) for f in fields if a.get(f) not in (None, [], {})}
+                        if (a.get("avwap") or {}).get("ytd"):
+                            e["avwap_ytd_vs_pct"] = a["avwap"]["ytd"]["vs_pct"]
+                        if a.get("vprofile_60d"):
+                            e["vprofile_pos"] = a["vprofile_60d"]["pos"]
+                        if a.get("orderflow"):
+                            e["taker_buy_ratio_7d"] = a["orderflow"].get("taker_buy_ratio_7d")
+                            e["orderflow_divergence"] = a["orderflow"].get("divergence")
+                        summ[k] = e
+                wjson(out, "quotes/technicals_summary.json", {"asof": STAMP, "items": summ})
         # archivo diario de cierres de todo BYMA (sesión de hoy si es día hábil)
         if TODAY.weekday() < 5 and q:
             px = {}
