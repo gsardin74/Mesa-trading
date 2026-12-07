@@ -304,25 +304,34 @@ def _norm(t):
 
 
 def bcra_vars():
-    last = None
+    """Lista de variables de cada versión de la API que responda: {versión: filas}."""
+    out, last = {}, None
     for ver in ("v4.0", "v3.0"):
         try:
             j = get_json("%s/%s/monetarias" % (BCRA, ver), headers=UA_PLAIN, timeout=40)
             rows = j.get("results") or []
             if rows:
-                return ver, rows
+                out[ver] = rows
         except Exception as e:  # noqa: BLE001
             last = e
-    raise last or RuntimeError("sin variables")
+    if not out:
+        raise last or RuntimeError("sin variables")
+    return out
 
 
-def bcra_pick(rows):
+BCRA_SKIP = ("variacion", "margen", "promedio movil")
+
+
+def bcra_pick(by_ver):
+    """Por clave, la primera versión (v4 antes que v3) con una variable que coincida; id más bajo."""
     out = {}
     for key, rx in BCRA_WANT:
-        cand = [r for r in rows if re.search(rx, _norm(r.get("descripcion"))) and "variacion" not in _norm(r.get("descripcion"))]
-        if cand:
-            r = min(cand, key=lambda r: int(r.get("idVariable", 9999)))
-            out[key] = {"id": r["idVariable"], "descripcion": r.get("descripcion"), "categoria": r.get("categoria")}
+        for ver, rows in by_ver.items():
+            cand = [r for r in rows if re.search(rx, _norm(r.get("descripcion"))) and not any(w in _norm(r.get("descripcion")) for w in BCRA_SKIP)]
+            if cand:
+                r = min(cand, key=lambda r: int(r.get("idVariable", 9999)))
+                out[key] = {"id": r["idVariable"], "ver": ver, "descripcion": r.get("descripcion"), "categoria": r.get("categoria")}
+                break
     return out
 
 
@@ -718,15 +727,15 @@ def main():
         # BCRA: reservas, A3500, tasas, CER, UVA, inflación esperada (REM)
         bv = source("bcra_vars", bcra_vars)
         if bv:
-            ver, rows = bv
-            picked = bcra_pick(rows)
+            picked = bcra_pick(bv)
             for key, info in picked.items():
-                ser = source("bcra:" + key, bcra_series, ver, info["id"])
+                ser = source("bcra:" + key, bcra_series, info["ver"], info["id"])
                 if ser:
                     wcsv(out, "hist/bcra/%s.csv" % key, ser, ["date", "v"])
                     info.update({"last_date": ser[-1]["date"], "last": ser[-1]["v"], "file": "hist/bcra/%s.csv" % key})
-            wjson(out, "hist/bcra/_vars.json", {"api": "%s/%s" % (BCRA, ver), "asof": STAMP, "vars": picked,
-                                               "missing": [k for k, _ in BCRA_WANT if k not in picked]})
+            wjson(out, "hist/bcra/_vars.json", {"api": BCRA, "versions": sorted(bv), "asof": STAMP, "vars": picked,
+                                               "missing": [k for k, _ in BCRA_WANT if k not in picked],
+                                               "all": {ver: [{"id": r.get("idVariable"), "descripcion": r.get("descripcion")} for r in rows] for ver, rows in bv.items()}})
         # cripto OHLC: Binance (el venue que operamos, historia desde 2017); Kraken si Binance falla
         cmeta = rjson(out, "hist/crypto_meta.json", {}) or {}
         for k, pair in uni["crypto"].items():
