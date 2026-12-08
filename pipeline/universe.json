@@ -154,7 +154,8 @@
   "VIXCLS",
   "DTWEXBGS",
   "SOFR",
-  "DCOILWTICO"
+  "DCOILWTICO",
+  "THREEFYTP10"
  ],
  "crypto": {
   "BTC": "XBTUSD",

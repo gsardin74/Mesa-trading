@@ -609,6 +609,29 @@ def build_latest(out, q, extra):
                 put(k, float(last[col]), None, None, "treasury.gov", last["date"], "%")
                 if prev and prev.get(col):
                     L[k]["chg_bp"] = round((float(last[col]) - float(prev[col])) * 100, 1)
+    # prima por plazo del 10 años (Kim-Wright, Fed Board vía FRED; sale con ~1 semana de rezago)
+    tp = rcsv(out, "hist/fred/THREEFYTP10.csv")
+    if tp:
+        put("TERM_PREMIUM_10Y", float(tp[-1]["v"]), None, None, "FRED THREEFYTP10 (Kim-Wright)", tp[-1]["date"], "%")
+        if len(tp) > 1:
+            L["TERM_PREMIUM_10Y"]["chg_bp"] = round((float(tp[-1]["v"]) - float(tp[-2]["v"])) * 100, 1)
+    # volatilidad realizada del 10 años en pb anualizados (referencia en lugar del MOVE, que no tiene fuente libre)
+    if tc and len(tc) > 30:
+        ys = [(r["date"], float(r["10 Yr"])) for r in tc if r.get("10 Yr")]
+        d = [(ys[i][0], (ys[i][1] - ys[i - 1][1]) * 100) for i in range(1, len(ys))]
+
+        def rv(xs):
+            m = sum(xs) / len(xs)
+            return (sum((x - m) ** 2 for x in xs) / (len(xs) - 1)) ** 0.5 * 252 ** 0.5
+        roll = [rv([x for _, x in d[i - 20:i]]) for i in range(20, len(d) + 1)]
+        if roll:
+            last = roll[-1]
+            yr = roll[-252:]
+            put("UST10Y_RVOL20", round(last, 1), None, None, "calculado (treasury.gov, 20 ruedas)", d[-1][0], "pb anual")
+            L["UST10Y_RVOL20"]["pctl_1y"] = round(100 * sum(1 for x in yr if x <= last) / len(yr))
+            L["UST10Y_RVOL20"]["rvol60"] = round(rv([x for _, x in d[-60:]]), 1) if len(d) >= 60 else None
+            if len(roll) > 1:
+                L["UST10Y_RVOL20"]["chg_bp"] = round(last - roll[-2], 1)
     # Argentina
     for k, v in mep_ccl(q).items():
         put(k, v["px"], None, "ARS", v["src"])
