@@ -1,0 +1,294 @@
+{
+ "n_trials": 15,
+ "sr_var_ann": 0.1748,
+ "res": {
+  "lrs_band15": {
+   "base": "lrs_v1",
+   "full": {
+    "from": "2016-12-05",
+    "to": "2026-12-07",
+    "cagr_pct": 15.59,
+    "vol_pct": 20.92,
+    "sharpe": 0.65,
+    "maxdd_pct": -33.64,
+    "trades_per_year": 17.1,
+    "costs_usd": 207.7
+   },
+   "full_v1": {
+    "from": "2016-12-05",
+    "to": "2026-12-07",
+    "cagr_pct": 16.29,
+    "vol_pct": 20.57,
+    "sharpe": 0.69,
+    "maxdd_pct": -29.96,
+    "trades_per_year": 21.5,
+    "costs_usd": 466.63
+   },
+   "hasta_2021": [
+    {
+     "from": "2016-12-05",
+     "to": "2021-12-31",
+     "cagr_pct": 18.25,
+     "vol_pct": 22.11,
+     "sharpe": 0.73,
+     "maxdd_pct": -33.64,
+     "trades_per_year": 0.0,
+     "costs_usd": 0
+    },
+    {
+     "from": "2016-12-05",
+     "to": "2021-12-31",
+     "cagr_pct": 19.99,
+     "vol_pct": 21.46,
+     "sharpe": 0.82,
+     "maxdd_pct": -29.96,
+     "trades_per_year": 0.0,
+     "costs_usd": 0
+    }
+   ],
+   "desde_2022": [
+    {
+     "from": "2022-01-03",
+     "to": "2026-12-07",
+     "cagr_pct": 12.68,
+     "vol_pct": 19.64,
+     "sharpe": 0.55,
+     "maxdd_pct": -24.75,
+     "trades_per_year": 0.0,
+     "costs_usd": 0
+    },
+    {
+     "from": "2022-01-03",
+     "to": "2026-12-07",
+     "cagr_pct": 12.37,
+     "vol_pct": 19.62,
+     "sharpe": 0.54,
+     "maxdd_pct": -26.03,
+     "trades_per_year": 0.0,
+     "costs_usd": 0
+    }
+   ],
+   "sharpe_diff": -0.037,
+   "p_boot": 0.793,
+   "dsr": 0.397,
+   "dsr_v1": 0.442,
+   "registrar_v2": false
+  },
+  "lrs_2c": {
+   "base": "lrs_v1",
+   "full": {
+    "from": "2016-12-05",
+    "to": "2026-12-07",
+    "cagr_pct": 17.27,
+    "vol_pct": 20.65,
+    "sharpe": 0.73,
+    "maxdd_pct": -27.02,
+    "trades_per_year": 18.1,
+    "costs_usd": 332.55
+   },
+   "full_v1": {
+    "from": "2016-12-05",
+    "to": "2026-12-07",
+    "cagr_pct": 16.29,
+    "vol_pct": 20.57,
+    "sharpe": 0.69,
+    "maxdd_pct": -29.96,
+    "trades_per_year": 21.5,
+    "costs_usd": 466.63
+   },
+   "hasta_2021": [
+    {
+     "from": "2016-12-05",
+     "to": "2021-12-31",
+     "cagr_pct": 23.09,
+     "vol_pct": 21.54,
+     "sharpe": 0.93,
+     "maxdd_pct": -27.02,
+     "trades_per_year": 0.0,
+     "costs_usd": 0
+    },
+    {
+     "from": "2016-12-05",
+     "to": "2021-12-31",
+     "cagr_pct": 19.99,
+     "vol_pct": 21.46,
+     "sharpe": 0.82,
+     "maxdd_pct": -29.96,
+     "trades_per_year": 0.0,
+     "costs_usd": 0
+    }
+   ],
+   "desde_2022": [
+    {
+     "from": "2022-01-03",
+     "to": "2026-12-07",
+     "cagr_pct": 11.35,
+     "vol_pct": 19.71,
+     "sharpe": 0.49,
+     "maxdd_pct": -24.9,
+     "trades_per_year": 0.0,
+     "costs_usd": 0
+    },
+    {
+     "from": "2022-01-03",
+     "to": "2026-12-07",
+     "cagr_pct": 12.37,
+     "vol_pct": 19.62,
+     "sharpe": 0.54,
+     "maxdd_pct": -26.03,
+     "trades_per_year": 0.0,
+     "costs_usd": 0
+    }
+   ],
+   "sharpe_diff": 0.039,
+   "p_boot": 0.171,
+   "dsr": 0.49,
+   "dsr_v1": 0.442,
+   "registrar_v2": false
+  },
+  "crypto_vt40": {
+   "base": "crypto_trend_v1",
+   "full": {
+    "from": "2017-08-17",
+    "to": "2026-12-07",
+    "cagr_pct": 24.54,
+    "vol_pct": 20.61,
+    "sharpe": 1.02,
+    "maxdd_pct": -24.06,
+    "trades_per_year": 51.5,
+    "costs_usd": 5242.82
+   },
+   "full_v1": {
+    "from": "2017-08-17",
+    "to": "2026-12-07",
+    "cagr_pct": 34.28,
+    "vol_pct": 33.87,
+    "sharpe": 0.95,
+    "maxdd_pct": -42.2,
+    "trades_per_year": 34.9,
+    "costs_usd": 11556.18
+   },
+   "hasta_2021": [
+    {
+     "from": "2017-08-17",
+     "to": "2021-12-31",
+     "cagr_pct": 39.43,
+     "vol_pct": 22.78,
+     "sharpe": 1.44,
+     "maxdd_pct": -24.06,
+     "trades_per_year": 0.0,
+     "costs_usd": 0
+    },
+    {
+     "from": "2017-08-17",
+     "to": "2021-12-31",
+     "cagr_pct": 60.23,
+     "vol_pct": 42.4,
+     "sharpe": 1.25,
+     "maxdd_pct": -42.2,
+     "trades_per_year": 0.0,
+     "costs_usd": 0
+    }
+   ],
+   "desde_2022": [
+    {
+     "from": "2022-01-01",
+     "to": "2026-12-07",
+     "cagr_pct": 12.68,
+     "vol_pct": 18.46,
+     "sharpe": 0.58,
+     "maxdd_pct": -20.55,
+     "trades_per_year": 0.0,
+     "costs_usd": 0
+    },
+    {
+     "from": "2022-01-01",
+     "to": "2026-12-07",
+     "cagr_pct": 14.82,
+     "vol_pct": 23.86,
+     "sharpe": 0.57,
+     "maxdd_pct": -28.66,
+     "trades_per_year": 0.0,
+     "costs_usd": 0
+    }
+   ],
+   "sharpe_diff": 0.071,
+   "p_boot": 0.253,
+   "dsr": 0.808,
+   "dsr_v1": 0.74,
+   "registrar_v2": false
+  },
+  "crypto_flow": {
+   "base": "crypto_trend_v1",
+   "full": {
+    "from": "2017-08-17",
+    "to": "2026-12-07",
+    "cagr_pct": 34.52,
+    "vol_pct": 25.04,
+    "sharpe": 1.19,
+    "maxdd_pct": -18.54,
+    "trades_per_year": 32.2,
+    "costs_usd": 14000.81
+   },
+   "full_v1": {
+    "from": "2017-08-17",
+    "to": "2026-12-07",
+    "cagr_pct": 34.28,
+    "vol_pct": 33.87,
+    "sharpe": 0.95,
+    "maxdd_pct": -42.2,
+    "trades_per_year": 34.9,
+    "costs_usd": 11556.18
+   },
+   "hasta_2021": [
+    {
+     "from": "2017-08-17",
+     "to": "2021-12-31",
+     "cagr_pct": 60.76,
+     "vol_pct": 31.86,
+     "sharpe": 1.56,
+     "maxdd_pct": -18.33,
+     "trades_per_year": 0.0,
+     "costs_usd": 0
+    },
+    {
+     "from": "2017-08-17",
+     "to": "2021-12-31",
+     "cagr_pct": 60.23,
+     "vol_pct": 42.4,
+     "sharpe": 1.25,
+     "maxdd_pct": -42.2,
+     "trades_per_year": 0.0,
+     "costs_usd": 0
+    }
+   ],
+   "desde_2022": [
+    {
+     "from": "2022-01-01",
+     "to": "2026-12-07",
+     "cagr_pct": 14.88,
+     "vol_pct": 16.8,
+     "sharpe": 0.73,
+     "maxdd_pct": -18.54,
+     "trades_per_year": 0.0,
+     "costs_usd": 0
+    },
+    {
+     "from": "2022-01-01",
+     "to": "2026-12-07",
+     "cagr_pct": 14.82,
+     "vol_pct": 23.86,
+     "sharpe": 0.57,
+     "maxdd_pct": -28.66,
+     "trades_per_year": 0.0,
+     "costs_usd": 0
+    }
+   ],
+   "sharpe_diff": 0.238,
+   "p_boot": 0.118,
+   "dsr": 0.918,
+   "dsr_v1": 0.74,
+   "registrar_v2": false
+  }
+ }
+}
