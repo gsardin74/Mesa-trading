@@ -970,8 +970,12 @@ def main():
                             e["orderflow_divergence"] = ti["orderflow"].get("divergence")
                         summ[k] = e
                 wjson(out, "quotes/technicals_summary.json", {"asof": STAMP, "items": summ})
-        # archivo diario de cierres de todo BYMA (sesión de hoy si es día hábil)
-        if TODAY.weekday() < 5 and q:
+        # archivo diario de cierres de todo BYMA (sesión de hoy si es día hábil y no es feriado nacional;
+        # los días no laborables sí tienen rueda, con liquidación diferida)
+        feriado_hoy = TODAY.isoformat() in set(rjson(out, "hist/feriados_ar.json", []) or [])
+        if feriado_hoy:
+            log("BYMA: feriado nacional, no se archiva closes/%s.json" % TODAY.isoformat())
+        if TODAY.weekday() < 5 and q and not feriado_hoy:
             px = {}
             for key, ccyf in (("ar_bonds", None), ("ar_notes", "ARS"), ("ar_corp", None), ("ar_stocks", "ARS"), ("ar_cedears", None)):
                 syms = set(q.get(key) or {})
