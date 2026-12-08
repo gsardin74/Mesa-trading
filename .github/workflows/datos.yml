@@ -57,16 +57,23 @@ jobs:
               need = day + dt.timedelta(hours=9)            # antes de la apertura
           else:
               need = None
-          print("full" if need and (lf is None or lf < need) and now >= need else "live")
+          if need and now >= need and (lf is None or lf < need):
+              print("full")
+          elif now.weekday() < 5 and now >= day + dt.timedelta(hours=21, minutes=5):
+              print("skip")  # ya hubo completa después del cierre: no se pisa con una en vivo (el BO lee esa)
+          else:
+              print("live")
           PY
           )
           echo "mode=$M" | tee -a "$GITHUB_OUTPUT"
       - name: Datos
+        if: steps.m.outputs.mode != 'skip'
         run: python3 code/pipeline/fetch.py --mode ${{ steps.m.outputs.mode }} --out data
       - name: Estrategias por regla
         if: steps.m.outputs.mode == 'full'
         run: python3 code/pipeline/strategies.py --data data --engine code/engine.py --params code/params.json
       - name: Publicar (un solo commit, sin historia)
+        if: steps.m.outputs.mode != 'skip'
         run: |
           cd data
           git config user.name "mesa-datos"
