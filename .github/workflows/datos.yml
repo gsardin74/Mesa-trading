@@ -1,11 +1,14 @@
 name: datos
 # Capa de datos de la mesa: cotizaciones, historias, tasas, noticias y estrategias por regla -> rama `data`.
 on:
+  # GitHub demora o saltea los cron (hasta ~1 h, peor en minutos redondos): minutos "raros", varios intentos
+  # y el modo se decide por hora y por la última completa, no por cuál cron disparó.
   schedule:
-    - cron: "*/30 13-21 * * 1-5"   # en vivo cada 30 min (10:00-18:30 ART)
-    - cron: "50 21 * * 1-5"        # completo después del cierre (18:50 ART)
-    - cron: "20 10 * * 1-5"        # completo antes de la apertura (07:20 ART)
-    - cron: "15 14 * * 0,6"        # fin de semana: cripto y noticias
+    - cron: "7,37 13-20 * * 1-5"   # en vivo cada 30 min (10:07-17:37 ART)
+    - cron: "12,42 21 * * 1-5"     # después del cierre de NYSE: completa si todavía no hubo una
+    - cron: "17 22 * * 1-5"        # último intento después del cierre
+    - cron: "23,53 10 * * 1-5"     # antes de la apertura: completa si todavía no hubo una
+    - cron: "17 14 * * 0,6"        # fin de semana: cripto y noticias
   workflow_dispatch:
     inputs:
       mode:
@@ -31,11 +34,33 @@ jobs:
             || (mkdir -p data && cd data && git init -q && git checkout -q -b data)
       - name: Modo
         id: m
+        env:
+          EV: ${{ github.event_name }}
+          IN: ${{ inputs.mode }}
         run: |
-          M=live
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then M="${{ inputs.mode }}"; fi
-          case "${{ github.event.schedule }}" in "50 21 * * 1-5"|"20 10 * * 1-5"|"15 14 * * 0,6") M=full;; esac
-          echo "mode=$M" >> "$GITHUB_OUTPUT"
+          M=$(python3 - <<'PY'
+          import datetime as dt, json, os
+          ev, inp = os.environ.get("EV"), os.environ.get("IN")
+          if ev == "workflow_dispatch":
+              print(inp or "full"); raise SystemExit
+          now = dt.datetime.now(dt.timezone.utc)
+          try:
+              lf = dt.datetime.fromisoformat(json.load(open("data/manifest.json")).get("last_full", "").replace("Z", "+00:00"))
+          except Exception:
+              lf = None
+          day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+          if now.weekday() >= 5:
+              need = day + dt.timedelta(hours=14)           # fin de semana: una completa por día
+          elif now >= day + dt.timedelta(hours=21, minutes=5):
+              need = day + dt.timedelta(hours=21)           # después del cierre de NYSE (16:00 ET = 21:00 UTC en invierno)
+          elif now >= day + dt.timedelta(hours=10):
+              need = day + dt.timedelta(hours=9)            # antes de la apertura
+          else:
+              need = None
+          print("full" if need and (lf is None or lf < need) and now >= need else "live")
+          PY
+          )
+          echo "mode=$M" | tee -a "$GITHUB_OUTPUT"
       - name: Datos
         run: python3 code/pipeline/fetch.py --mode ${{ steps.m.outputs.mode }} --out data
       - name: Estrategias por regla

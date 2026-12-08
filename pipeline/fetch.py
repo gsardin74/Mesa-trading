@@ -205,14 +205,66 @@ def nasdaq_hist(sym, assetclass, years=6):
     return sorted(outr, key=lambda r: r["date"])
 
 
+_TSD = re.compile(r"([A-Z][a-z]{2}) (\d{1,2}), (\d{4})")
+
+
+def _ts_date(ts):
+    m = _TSD.search(str(ts or ""))
+    if not m:
+        return None
+    try:
+        return dt.datetime.strptime("%s %s %s" % m.groups(), "%b %d %Y").date().isoformat()
+    except ValueError:
+        return None
+
+
+def _closed_like(r):
+    t = str((r or {}).get("lastTradeTimestamp") or "").lower()
+    return "closed" in t or "4:00 pm" in t
+
+
 def nasdaq_quote(sym, assetclass):
+    """Precio de la rueda regular. Fuera de horario Nasdaq pone el after-hours o pre-market en primaryData y el
+    cierre ("Closed at ... 4:00 PM ET") en secondaryData: se toma el cierre y el precio extendido va aparte."""
     u = "https://api.nasdaq.com/api/quote/%s/info?assetclass=%s" % (urllib.parse.quote(sym), assetclass)
     j = get_json(u, headers=UA_NASDAQ, timeout=30)
-    pd_ = ((j or {}).get("data") or {}).get("primaryData") or {}
-    px = num(pd_.get("lastSalePrice"))
-    if px is None:
+    d = (j or {}).get("data") or {}
+    recs = [r for r in (d.get("primaryData") or {}, d.get("secondaryData") or {}) if num(r.get("lastSalePrice")) is not None]
+    if not recs:
         raise ValueError("sin precio")
-    return {"px": px, "chg_pct": num(pd_.get("percentageChange")), "ts_src": pd_.get("lastTradeTimestamp")}
+    st = str(d.get("marketStatus") or "")
+    is_open = st.strip().lower() == "market open"
+    reg = recs[0] if is_open else next((r for r in recs if _closed_like(r)), recs[0])
+    out = {"px": num(reg["lastSalePrice"]), "chg_pct": num(reg.get("percentageChange")), "ts_src": reg.get("lastTradeTimestamp"),
+           "status": st or None, "session_closed": (not is_open) and _closed_like(reg), "session_date": _ts_date(reg.get("lastTradeTimestamp"))}
+    ext = next((r for r in recs if r is not reg), None)
+    if ext and not is_open:
+        out.update(ext_px=num(ext.get("lastSalePrice")), ext_chg_pct=num(ext.get("percentageChange")), ext_ts=ext.get("lastTradeTimestamp"))
+    return out
+
+
+def nasdaq_bar(sym, assetclass):
+    """Barra diaria provisoria de la rueda que acaba de cerrar (el histórico de Nasdaq la publica recién al día siguiente).
+    Cierre de la rueda regular; máximo, mínimo y volumen del resumen; apertura = cierre anterior (no hay dato)."""
+    qd = nasdaq_quote(sym, assetclass)
+    if not qd.get("session_closed") or not qd.get("session_date"):
+        return None
+    c = qd["px"]
+    h = l = v = pc = None
+    try:
+        u = "https://api.nasdaq.com/api/quote/%s/summary?assetclass=%s" % (urllib.parse.quote(sym), assetclass)
+        sd = (((get_json(u, headers=UA_NASDAQ, timeout=30) or {}).get("data") or {}).get("summaryData")) or {}
+        hl = str((sd.get("TodayHighLow") or {}).get("value") or "")
+        if "/" in hl:
+            h, l = [num(x) for x in hl.split("/")[:2]]
+        v = num((sd.get("ShareVolume") or {}).get("value"))
+        pc = num((sd.get("PreviousClose") or {}).get("value"))
+    except Exception as e:  # noqa: BLE001
+        log("nasdaq summary", sym, repr(e)[:120])
+    if not (h and l and l <= c <= h):
+        h = l = None
+    o = pc if pc else c
+    return {"date": qd["session_date"], "o": o, "h": h if h else max(o, c), "l": l if l else min(o, c), "c": c, "v": v}
 
 
 # ---------------- BYMA histórico (data912) ----------------
@@ -359,18 +411,23 @@ def bcra_series(ver, vid, days=900):
 
 
 def ad_feriados():
-    """Feriados nacionales de Argentina (año actual y siguiente), como fechas ISO."""
-    out = set()
+    """Feriados de Argentina (año actual y siguiente). Separa los feriados (sin rueda) de los días no laborables
+    con fines turísticos ("puente"): en esos BYMA suele operar con negociación y liquidación diferida."""
+    hard, puente = set(), set()
     for y in (TODAY.year, TODAY.year + 1):
         for r in get_json(AD + "/feriados/%d" % y, timeout=40):
             f = str(r.get("fecha", ""))
             if len(f) >= 10 and f[:4].isdigit():
-                out.add(f[:10])
+                d = f[:10]
             elif len(f) == 5:  # "MM-DD"
-                out.add("%d-%s" % (y, f))
-    if not out:
+                d = "%d-%s" % (y, f)
+            else:
+                continue
+            tipo = str(r.get("tipo", "")).lower()
+            (puente if ("puente" in tipo or "no laborable" in tipo) else hard).add(d)
+    if not hard:
         raise RuntimeError("sin feriados")
-    return sorted(out)
+    return {"feriados": sorted(hard), "no_laborables": sorted(puente)}
 
 
 # ---------------- calendario económico de EE.UU. (BLS y BEA, archivos ICS públicos) ----------------
@@ -509,9 +566,14 @@ def build_latest(out, q, extra):
 
     # EE.UU.: ETFs y acciones (cotización Nasdaq en vivo si hay; si no, último cierre)
     for sym, qd in (extra.get("us_quotes") or {}).items():
-        put(sym, qd["px"], qd.get("chg_pct"), "USD", "nasdaq.com")
+        put(sym, qd["px"], qd.get("chg_pct"), "USD", "nasdaq.com (cierre)" if qd.get("session_closed") else "nasdaq.com")
         if qd.get("ts_src"):
             L[sym]["ts_src"] = str(qd["ts_src"])[:40]
+        if qd.get("ext_px") is not None:
+            L[sym]["ext_px"] = qd["ext_px"]
+            if qd.get("ext_chg_pct") is not None:
+                L[sym]["ext_chg_pct"] = qd["ext_chg_pct"]
+            L[sym]["ext_ts"] = str(qd.get("ext_ts") or "")[:40]
     for sym in ("SPY", "QQQ", "IWM", "DIA", "EEM", "GLD", "SLV", "USO", "TLT", "HYG", "UUP", "IBIT"):
         if sym not in L:
             c, ch, d = last_two(rcsv(out, "hist/us/%s.csv" % sym))
@@ -708,6 +770,22 @@ def main():
             if rows:
                 wcsv(out, "hist/us/%s.csv" % sym, merge_hist(rcsv(out, "hist/us/%s.csv" % sym), rows, 4200), ["date", "o", "h", "l", "c", "v"])
         wjson(out, "hist/us_meta.json", usmeta)
+        # barra provisoria de la rueda que acaba de cerrar: el histórico de Nasdaq la publica al día siguiente
+        spyq = usq.get("SPY") or {}
+        last_spy = (rcsv(out, "hist/us/SPY.csv") or [{}])[-1].get("date")
+        prov = {}
+        if spyq.get("session_closed") and spyq.get("session_date") and (not last_spy or spyq["session_date"] > last_spy):
+            for sym, cls_ in [(s_, "etf") for s_ in uni["us_etfs"]] + [(s_, "stocks") for s_ in uni["us_stocks"]]:
+                rows_ = rcsv(out, "hist/us/%s.csv" % sym)
+                if rows_ and rows_[-1].get("date", "") >= spyq["session_date"]:
+                    continue
+                b = source("nasdaq_bar:" + sym, nasdaq_bar, sym, cls_)
+                time.sleep(0.15)
+                if b and (not rows_ or b["date"] > rows_[-1]["date"]):
+                    wcsv(out, "hist/us/%s.csv" % sym, merge_hist(rows_, [b], 4200), ["date", "o", "h", "l", "c", "v"])
+                    prov[sym] = b["date"]
+        MANIFEST["us_provisional_bars"] = {"date": spyq.get("session_date"), "n": len(prov),
+                                           "nota": "barra de la rueda de hoy armada con el cierre de Nasdaq; apertura = cierre anterior; se reemplaza en la completa siguiente"} if prov else None
         # BYMA OHLC (fijos + dinámicos por volumen)
         meta = {}
         ar_list = [("stocks", s) for s in uni["ar_stocks"]] + [("bonds", s) for s in uni["ar_bonds"]]
@@ -820,8 +898,13 @@ def main():
             spec.loader.exec_module(arc)
             fer = source("ad_feriados", ad_feriados)
             if fer:
-                wjson(out, "hist/feriados_ar.json", fer)
+                wjson(out, "hist/feriados_ar.json", fer["feriados"])
+                wjson(out, "hist/no_laborables_ar.json", {"asof": STAMP, "dates": fer["no_laborables"], "nota": (
+                    "Días no laborables con fines turísticos: no son feriados. BYMA suele operar con negociación y "
+                    "liquidación diferida al día hábil siguiente; confirmar en el calendario de BYMA. "
+                    "Para plazos de liquidación se cuentan como no hábiles.")})
             hol = (rjson(out, "hist/feriados_ar.json", None) or [])
+            hol = list(hol if isinstance(hol, list) else []) + list((rjson(out, "hist/no_laborables_ar.json", {}) or {}).get("dates") or [])
             curves = source("ar_curves", arc.build, q, rcsv(out, "hist/bcra/cer.csv"), TODAY, tuple(hol) if isinstance(hol, list) else ())
             if curves:
                 curves["asof"] = STAMP
