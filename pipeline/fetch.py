@@ -945,7 +945,7 @@ def main():
                 cmeta[k] = {"src": "Kraken %s" % pair, "from": None}
         wjson(out, "hist/crypto_meta.json", cmeta)
         if tech_ok:
-            tech = source("technicals", tmod.build, out, q)
+            tech = source("technicals", tmod.build, out, q, PROV_INFO)
             if tech:
                 tech["asof"] = STAMP
                 wjson(out, "quotes/technicals.json", tech)

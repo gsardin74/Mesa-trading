@@ -354,8 +354,11 @@ def analyze(b, bench=None):
     return o
 
 
-def build(data, quotes=None):
-    """data: carpeta de la rama data. Devuelve {asof, method, instruments}."""
+def build(data, quotes=None, provisional=None):
+    """data: carpeta de la rama data. Devuelve {asof, method, instruments}.
+    provisional: manifest.us_provisional_bars; esas barras de EE.UU. (sin rango confiable) no entran en el análisis."""
+    pv = provisional or {}
+    pv_syms, pv_date = set(pv.get("symbols") or []), pv.get("date")
     out, books = {}, {}
     for kind in ("ar_stocks", "ar_bonds", "ar_cedears", "ar_notes", "ar_corp"):
         for s, row in ((quotes or {}).get(kind) or {}).items():
@@ -363,6 +366,8 @@ def build(data, quotes=None):
             if qb is not None and qa is not None and qb + qa > 0:
                 books[s] = r((qb - qa) / (qb + qa), 3)
     spy = load(os.path.join(data, "hist/us/SPY.csv"))
+    if "SPY" in pv_syms and spy and spy[-1]["d"] == pv_date:
+        spy = spy[:-1]
     btc = load(os.path.join(data, "hist/crypto/BTC.csv"))
     for sub, bench, key in (("hist/us", spy, lambda s: s + ".US"), ("hist/crypto", btc, lambda s: s), ("hist/ar", None, lambda s: s)):
         d = os.path.join(data, sub)
@@ -373,6 +378,8 @@ def build(data, quotes=None):
                 continue
             sym = fn[:-4]
             b = load(os.path.join(d, fn))
+            if sub == "hist/us" and sym in pv_syms and b and b[-1]["d"] == pv_date:
+                b = b[:-1]
             try:
                 a = analyze(b, bench if sym not in ("SPY", "BTC") else None)
             except Exception as e:  # noqa: BLE001
