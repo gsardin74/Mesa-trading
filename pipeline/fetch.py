@@ -114,6 +114,7 @@ def merge_hist(old, new, keep=900):
 
 # ---------------- eventos corporativos (splits) ----------------
 SUSPECT = []
+PROV_INFO = None  # barras provisorias de EE.UU. de esta corrida
 
 
 def adjust_splits(rows, events):
@@ -243,28 +244,24 @@ def nasdaq_quote(sym, assetclass):
     return out
 
 
-def nasdaq_bar(sym, assetclass):
+def nasdaq_bar(sym, assetclass, prev_close=None):
     """Barra diaria provisoria de la rueda que acaba de cerrar (el histórico de Nasdaq la publica recién al día siguiente).
-    Cierre de la rueda regular; máximo, mínimo y volumen del resumen; apertura = cierre anterior (no hay dato)."""
+    Sólo el cierre de la rueda regular y el volumen son confiables a esa hora: el máximo/mínimo del resumen de Nasdaq
+    incluye operaciones fuera de la rueda regular (rangos de ±7% en SPY el 7-dic-2026), así que no se usa.
+    Apertura = cierre anterior; máximo y mínimo = el mayor y el menor de apertura y cierre."""
     qd = nasdaq_quote(sym, assetclass)
     if not qd.get("session_closed") or not qd.get("session_date"):
         return None
     c = qd["px"]
-    h = l = v = pc = None
+    v = None
     try:
         u = "https://api.nasdaq.com/api/quote/%s/summary?assetclass=%s" % (urllib.parse.quote(sym), assetclass)
         sd = (((get_json(u, headers=UA_NASDAQ, timeout=30) or {}).get("data") or {}).get("summaryData")) or {}
-        hl = str((sd.get("TodayHighLow") or {}).get("value") or "")
-        if "/" in hl:
-            h, l = [num(x) for x in hl.split("/")[:2]]
         v = num((sd.get("ShareVolume") or {}).get("value"))
-        pc = num((sd.get("PreviousClose") or {}).get("value"))
     except Exception as e:  # noqa: BLE001
         log("nasdaq summary", sym, repr(e)[:120])
-    if not (h and l and l <= c <= h):
-        h = l = None
-    o = pc if pc else c
-    return {"date": qd["session_date"], "o": o, "h": h if h else max(o, c), "l": l if l else min(o, c), "c": c, "v": v}
+    o = float(prev_close) if prev_close else c
+    return {"date": qd["session_date"], "o": o, "h": max(o, c), "l": min(o, c), "c": c, "v": round(v) if v else None}
 
 
 # ---------------- BYMA histórico (data912) ----------------
@@ -761,31 +758,42 @@ def main():
                 usmeta[s] = {"deep": TODAY.isoformat()}
                 return 16
             return 0.3 if len(rcsv(out, "hist/us/%s.csv" % s)) >= 250 else 16
+        official = {}  # última fecha que trajo el histórico de Nasdaq en esta corrida
         for sym in uni["us_etfs"]:
             rows = source("nasdaq_hist:" + sym, nasdaq_hist, sym, "etf", yrs(sym))
             if rows:
+                official[sym] = rows[-1]["date"]
                 wcsv(out, "hist/us/%s.csv" % sym, merge_hist(rcsv(out, "hist/us/%s.csv" % sym), rows, 4200), ["date", "o", "h", "l", "c", "v"])
         for sym in uni["us_stocks"]:
             rows = source("nasdaq_hist:" + sym, nasdaq_hist, sym, "stocks", yrs(sym))
             if rows:
+                official[sym] = rows[-1]["date"]
                 wcsv(out, "hist/us/%s.csv" % sym, merge_hist(rcsv(out, "hist/us/%s.csv" % sym), rows, 4200), ["date", "o", "h", "l", "c", "v"])
         wjson(out, "hist/us_meta.json", usmeta)
         # barra provisoria de la rueda que acaba de cerrar: el histórico de Nasdaq la publica al día siguiente
         spyq = usq.get("SPY") or {}
-        last_spy = (rcsv(out, "hist/us/SPY.csv") or [{}])[-1].get("date")
         prov = {}
-        if spyq.get("session_closed") and spyq.get("session_date") and (not last_spy or spyq["session_date"] > last_spy):
+        sd_ = spyq.get("session_date")
+        if spyq.get("session_closed") and sd_:
             for sym, cls_ in [(s_, "etf") for s_ in uni["us_etfs"]] + [(s_, "stocks") for s_ in uni["us_stocks"]]:
                 rows_ = rcsv(out, "hist/us/%s.csv" % sym)
-                if rows_ and rows_[-1].get("date", "") >= spyq["session_date"]:
+                last = rows_[-1].get("date", "") if rows_ else ""
+                if sym in official:
+                    if official[sym] >= sd_:
+                        continue  # el histórico ya trae la rueda: barra oficial
+                    base = [r for r in rows_ if r.get("date", "") < sd_]  # descarta una provisoria anterior de la misma rueda
+                elif last < sd_:
+                    base = rows_  # el histórico falló hoy: sólo se agrega si falta la fecha
+                else:
                     continue
-                b = source("nasdaq_bar:" + sym, nasdaq_bar, sym, cls_)
+                b = source("nasdaq_bar:" + sym, nasdaq_bar, sym, cls_, num((base or [{}])[-1].get("c")))
                 time.sleep(0.15)
-                if b and (not rows_ or b["date"] > rows_[-1]["date"]):
-                    wcsv(out, "hist/us/%s.csv" % sym, merge_hist(rows_, [b], 4200), ["date", "o", "h", "l", "c", "v"])
+                if b and b["date"] == sd_ and (not base or b["date"] > base[-1]["date"]):
+                    wcsv(out, "hist/us/%s.csv" % sym, merge_hist(base, [b], 4200), ["date", "o", "h", "l", "c", "v"])
                     prov[sym] = b["date"]
-        MANIFEST["us_provisional_bars"] = {"date": spyq.get("session_date"), "n": len(prov),
-                                           "nota": "barra de la rueda de hoy armada con el cierre de Nasdaq; apertura = cierre anterior; se reemplaza en la completa siguiente"} if prov else None
+        global PROV_INFO
+        PROV_INFO = {"date": spyq.get("session_date"), "n": len(prov), "symbols": sorted(prov),
+                     "nota": "barra de la rueda del día con el cierre y el volumen de Nasdaq; apertura = cierre anterior y máximo/mínimo = apertura/cierre (sin dato confiable); la completa siguiente la reemplaza por la oficial"} if prov else None
         # BYMA OHLC (fijos + dinámicos por volumen)
         meta = {}
         ar_list = [("stocks", s) for s in uni["ar_stocks"]] + [("bonds", s) for s in uni["ar_bonds"]]
@@ -987,6 +995,7 @@ def main():
     # manifest: conserva el último estado de las fuentes que este modo no corrió
     srcs = dict(prev_manifest.get("sources") or {})
     srcs.update(MANIFEST)
+    srcs.pop("us_provisional_bars", None)
     nohist = sorted(k for k, v in MANIFEST.items() if not v.get("ok") and k.startswith("d912_hist") and "sin historia" in v.get("error", ""))
     for k in nohist:
         srcs.pop(k, None)
@@ -997,6 +1006,7 @@ def main():
                                  "no_history_in_source": [k.split(":", 1)[1] for k in nohist],
                                  "suspect_splits": SUSPECT if a.mode == "full" else prev_manifest.get("suspect_splits", []),
                                  "last_full": STAMP if a.mode == "full" else prev_manifest.get("last_full"),
+                                 "us_provisional_bars": PROV_INFO if a.mode == "full" else prev_manifest.get("us_provisional_bars"),
                                  "sources": srcs})
     log("modo %s: %d fuentes ok, %d fallidas" % (a.mode, ok, len(real) - ok))
 
