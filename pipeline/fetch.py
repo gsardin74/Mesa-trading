@@ -359,20 +359,6 @@ def vix_live():
     return nasdaq_quote("VIX", "index")
 
 
-def cboe_vix_quote():
-    """Cotización diferida del VIX en el CDN de CBOE: después de las 16:15 ET es el cierre del día, que el histórico
-    (VIX_History.csv) recién publica al día siguiente."""
-    j = get_json("https://cdn.cboe.com/api/global/delayed_quotes/quotes/_VIX.json", headers=UA_BROWSER, timeout=30)
-    d = (j or {}).get("data") or {}
-    px = num(d.get("current_price")) or num(d.get("close"))
-    ts = str(d.get("last_trade_time") or j.get("timestamp") or "")
-    if px is None or len(ts) < 10:
-        raise ValueError("formato inesperado: %s" % sorted(d)[:12])
-    prev = num(d.get("prev_day_close"))
-    return {"px": px, "date": ts[:10], "ts": ts, "chg_pct": round((px / prev - 1) * 100, 3) if prev else num(d.get("price_change_percent")),
-            "o": num(d.get("open")), "h": num(d.get("high")), "l": num(d.get("low"))}
-
-
 # ---------------- Argentina (argentinadatos) ----------------
 AD = "https://api.argentinadatos.com/v1"
 
@@ -640,14 +626,11 @@ def build_latest(out, q, extra):
         r = us.get(sym)
         if r and r.get("c"):
             put(sym, r["c"], r.get("pct_change"), "USD", "data912 usa_stocks")
-    # VIX: el dato más nuevo entre el histórico de CBOE (cierre), la cotización diferida de CBOE y FRED VIXCLS (respaldo)
+    # VIX: el dato más nuevo entre el histórico de CBOE (cierre) y FRED VIXCLS (respaldo); manifest.lagging avisa si queda atrás
     cands = []
     c, ch, d = last_two(rcsv(out, "hist/vix.csv"))
     if c is not None:
         cands.append((d, 2, c, ch, "cboe.com (cierre)"))
-    vq = extra.get("vix_quote")
-    if vq and vq.get("px"):
-        cands.append((vq["date"], 1, vq["px"], vq.get("chg_pct"), "cboe.com (cotización diferida, %s)" % vq.get("ts", "")[:16]))
     fv = [r for r in rcsv(out, "hist/fred/VIXCLS.csv") if r.get("v") not in (None, "")]
     if fv:
         cands.append((fv[-1]["date"], 0, float(fv[-1]["v"]), round((float(fv[-1]["v"]) / float(fv[-2]["v"]) - 1) * 100, 3) if len(fv) > 1 else None, "FRED VIXCLS"))
@@ -851,8 +834,7 @@ def main():
                 last, opn = float(t["c"][0]), float(t["o"])
                 cx[k] = {"px": last, "chg_pct": round((last / opn - 1) * 100, 3) if opn else None}
         extra["crypto_ticker"] = cx
-    extra["vix_live"] = None  # Nasdaq no publica el índice VIX ('sin precio'); se usa la cotización diferida de CBOE
-    extra["vix_quote"] = source("cboe_vix_quote", cboe_vix_quote)
+    extra["vix_live"] = None  # Nasdaq no publica el índice VIX ('sin precio') y CBOE niega la cotización diferida desde GitHub (403)
     usq = {}
     for sym in ("SPY", "QQQ", "IWM", "DIA", "GLD", "TLT", "USO", "HYG", "EEM", "UUP", "IBIT", "SLV"):
         r = source("nasdaq_quote:" + sym, nasdaq_quote, sym, "etf")
@@ -1129,11 +1111,17 @@ def main():
     real = {k: v for k, v in MANIFEST.items() if k not in nohist}
     ok = sum(1 for v in real.values() if v.get("ok"))
     lim = (NOW - dt.timedelta(hours=26)).isoformat().replace("+00:00", "Z")
+    # datos de mercado que quedan atrás de la última rueda de SPY (el VIX del día sale en el histórico de CBOE recién a la noche)
+    li = latest.get("items") or {}
+    ref_day = (rcsv(out, "hist/us/SPY.csv") or [{}])[-1].get("date")
+    lagging = [{"key": k, "date": li[k].get("date"), "ref": ref_day} for k in ("VIX",)
+               if k in li and ref_day and li[k].get("date") and li[k]["date"] < ref_day]
     stale = sorted(k for k, v in srcs.items() if v.get("ok") and str(v.get("ts", "")) < lim)
     wjson(out, "manifest.json", {"generated_at": STAMP, "mode": a.mode, "ok": ok, "failed": len(real) - ok,
                                  "failed_sources": sorted(set(k for k, v in srcs.items() if not v.get("ok")) | set(stale)),
                                  "failed_this_run": sorted(k for k, v in real.items() if not v.get("ok")),
                                  "stale_sources": stale,
+                                 "lagging": lagging,
                                  "no_history_in_source": [k.split(":", 1)[1] for k in nohist] if a.mode == "full" else prev_manifest.get("no_history_in_source", []),
                                  "suspect_splits": SUSPECT if a.mode == "full" else prev_manifest.get("suspect_splits", []),
                                  "last_full": STAMP if a.mode == "full" else prev_manifest.get("last_full"),
