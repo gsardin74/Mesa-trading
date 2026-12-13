@@ -311,3 +311,97 @@ r4 = [(l["reason"], round(l["px"], 4)) for l in o4["ledger"]]
 assert r4 == [("entry", 100.0), ("stop", round(97 * (1 - slipL), 4))], r4
 print("L ok: OHLC -> límite tocado, gap a favor, T1/T2 parciales y stop el mismo día:", r1, r2, r3, r4)
 print("TODOS LOS TESTS OK (incl. K, L, M, N y O)")
+
+
+# P-T: motor 1.5 (núcleo sin riesgo a stop ni concentración por emisor, size neto, país por instrumento, barras provisorias)
+def bars_spy(days, base=600.0):
+    return [{"date": d, "o": base + i, "h": base + i + 3, "l": base + i - 3, "c": base + i + 1} for i, d in enumerate(days)]
+
+stP = copy.deepcopy(seed)
+coreP = {"sleeve": "systematic", "strategy_tag": "systematic_core", "asset_class": "cfd", "venue": "Exness", "margin_class": "index_us", "ccy": "USD",
+         "direction": "long", "type": "MKT", "valid_from": "2026-12-14", "valid_until": "2026-12-16", "rule_signal": {"strategy_id": "lrs_v2", "signal": 0.75},
+         "issuer": "US500", "broad_etf": True, "lot": 0.01}
+stP["pending_orders"] = [dict(coreP, idea_id="P-US500", instrument="US500", proxy="SPY.US", proxy_ratio=10, qty=1.25),
+                         dict(coreP, idea_id="P-USTEC", instrument="USTEC", proxy="QQQ.US", proxy_ratio=40, qty=0.25, issuer="USTEC")]
+pxP = {"asof": "2026-12-15", "mep": {"value": 1450.0}, "items": {
+    "SPY.US": {"ccy": "USD", "source": "t", "closes": bars_spy(["2026-12-11", "2026-12-14"])},
+    "QQQ.US": {"ccy": "USD", "source": "t", "closes": bars_spy(["2026-12-11", "2026-12-14"], 620.0)}}}
+oP = run("step", "--state", w("sP.json", stP), "--prices", w("pP.json", pxP), "--params", P, "--asof", "2026-12-15")
+stP = oP["state"]
+assert len(stP["positions"]) == 2 and stP["open_risk_pct"] == 0, (stP["open_risk_pct"], stP["positions"])
+assert "US500" not in stP["exposures_pct"]["by_issuer"] and stP["exposures_pct"]["by_sleeve"]["systematic"] > 130, stP["exposures_pct"]
+ckP = {r["name"]: r for r in run("check", "--state", w("sP2.json", stP), "--params", P)["limits"]}
+assert ckP["riesgo_abierto_total_pct"]["status"] == "ok" and not [k for k in ckP if k.startswith("emisor:US")], ckP
+satP = {"id": "P-GLD", "instrument": "XAUUSD", "asset_class": "cfd", "ccy": "USD", "venue": "Exness", "margin_class": "metal", "direction": "long",
+        "entry": {"type": "MKT", "price": 2600}, "stop": 2500, "targets": [2800], "atr": 30, "lot": 0.01, "multiplier": 1, "sleeve": "tactical",
+        "strategy_tag": "commodity_trend", "horizon_days": 30, "adv_usd": 1e9}
+sP = run("size", "--state", w("sP3.json", stP), "--idea", w("iP.json", full(satP)), "--params", P, "--regime", "NEUTRAL")
+assert sP["qty"] > 0 and sP["binding_constraint"] != "riesgo_abierto_total", sP
+print("P ok: núcleo al %.0f%% sin riesgo a stop (riesgo abierto %s%%) ni emisor; satélite qty %s (límite %s)" % (
+    stP["exposures_pct"]["by_sleeve"]["systematic"], stP["open_risk_pct"], sP["qty"], sP["binding_constraint"]))
+
+# Q: size del núcleo neto de la posición existente
+us = next(x for x in stP["positions"] if x["instrument"] == "US500")
+held_pct = us["qty"] * 6000 / stP["nav_usd"] * 100
+ideaQ = {"id": "Q-US500", "head": "CIO", "sleeve": "systematic", "strategy_tag": "systematic_core", "instrument": "US500", "asset_class": "cfd", "venue": "Exness",
+         "margin_class": "index_us", "direction": "long", "ccy": "USD", "entry": {"type": "MKT", "price": 6000}, "multiplier": 1, "lot": 0.01,
+         "rule_signal": {"strategy_id": "lrs_v2", "signal": 0.75}}
+q1 = run("size", "--state", w("sQ.json", stP), "--idea", w("iQ.json", dict(ideaQ, target_notional_pct=round(held_pct, 2))), "--params", P, "--regime", "NEUTRAL")
+assert q1["accion"] == "nada" and q1["qty"] == 0 and not q1["ok"], q1
+q2 = run("size", "--state", w("sQ.json", stP), "--idea", w("iQ2.json", dict(ideaQ, target_notional_pct=round(held_pct + 5, 2))), "--params", P, "--regime", "NEUTRAL")
+assert q2["ok"] and q2["accion"] == "comprar" and abs(q2["notional_pct"] - 5) < 0.7, q2
+q3 = run("size", "--state", w("sQ.json", stP), "--idea", w("iQ3.json", dict(ideaQ, target_notional_pct=round(held_pct - 10, 2))), "--params", P, "--regime", "NEUTRAL")
+assert q3["accion"] == "reducir" and abs(q3["reducir_qty"] * 6000 / stP["nav_usd"] * 100 - 10) < 0.7 and q3["qty"] == 0, q3
+print("Q ok: núcleo neto: igual al objetivo -> nada; +5 pp -> compra %s%%; -10 pp -> reducir %s" % (q2["notional_pct"], q3["reducir_qty"]))
+
+# R: riesgo Argentina por instrumento (bono vía Cocos sin country)
+stR = copy.deepcopy(seed)
+stR["pending_orders"] = [{"idea_id": "R-GD35", "instrument": "GD35D", "venue": "Cocos", "asset_class": "bond", "ccy": "USD", "direction": "long", "qty": 10000,
+                          "multiplier": 0.01, "type": "MKT", "valid_from": "2026-12-07", "valid_until": "2026-12-10", "stop": 50, "targets": [90],
+                          "sleeve": "core", "strategy_tag": "ar_hd_duration", "horizon_until": "2027-12-01", "issuer": "Soberano AR"}]
+pxR = {"asof": "2026-12-08", "mep": {"value": 1450.0}, "items": {"GD35D": {"ccy": "USD", "source": "t", "closes": [{"date": "2026-12-07", "c": 70.0}]}}}
+stR = run("step", "--state", w("sR.json", stR), "--prices", w("pR.json", pxR), "--params", P, "--asof", "2026-12-08")["state"]
+ckR = {r["name"]: r for r in run("check", "--state", w("sR2.json", stR), "--params", P)["limits"]}
+assert ckR["riesgo_argentina_pct"]["status"] == "breach" and ckR["riesgo_argentina_pct"]["value"] > 60, ckR["riesgo_argentina_pct"]
+ideaR2 = {"id": "R-AL30", "instrument": "AL30D", "asset_class": "bond", "ccy": "USD", "direction": "long", "entry": {"type": "LMT", "price": 60},
+          "stop": 55, "targets": [70], "atr": 1, "multiplier": 0.01, "sleeve": "tactical", "strategy_tag": "ar_hd_duration", "horizon_days": 90, "adv_usd": 1e8}
+sR = run("size", "--state", w("sR3.json", stR), "--idea", w("iR2.json", full(ideaR2)), "--params", P, "--regime", "NEUTRAL")
+assert sR["binding_constraint"] == "riesgo_argentina" and sR["qty"] == 0, sR
+print("R ok: GD35D vía Cocos cuenta como Argentina (%.0f%%, breach) y frena otra idea AR" % ckR["riesgo_argentina_pct"]["value"])
+
+# S: barras provisorias: sólo marcan; la oficial llena, saca y vence
+ordS = dict(ordL, type="MKT", price=None, stop=95.0, targets=[130.0], valid_until="2026-12-08")
+stS = copy.deepcopy(oA["state"])
+stS["positions"], stS["pending_orders"] = [], [ordS]
+pxS1 = {"asof": "2026-12-08", "mep": {"value": 1450.0}, "items": {"TST": {"ccy": "USD", "source": "t", "closes": [
+    {"date": "2026-12-07", "o": 100, "h": 101, "l": 99, "c": 100}, {"date": "2026-12-08", "o": 100, "h": 100, "l": 97, "c": 97, "provisional": True}]}}}
+oS1 = run("step", "--state", w("sS.json", stS), "--prices", w("pS1.json", dict(pxS1, items={"TST": {"ccy": "USD", "source": "t", "closes": pxS1["items"]["TST"]["closes"][1:]}})),
+          "--params", P, "--asof", "2026-12-08")
+assert not oS1["ledger"] and len(oS1["state"]["pending_orders"]) == 1 and not oS1["expired_orders"], (oS1["ledger"], oS1["expired_orders"])
+pxS2 = {"asof": "2026-12-09", "mep": {"value": 1450.0}, "items": {"TST": {"ccy": "USD", "source": "t", "closes": [
+    {"date": "2026-12-08", "o": 98, "h": 99, "l": 94, "c": 97}]}}}
+oS2 = run("step", "--state", w("sS2.json", oS1["state"]), "--prices", w("pS2.json", pxS2), "--params", P, "--asof", "2026-12-09")
+rS = [(l["reason"], round(l["px"], 4)) for l in oS2["ledger"]]
+assert rS == [("entry", round(98 * (1 + slipL), 4)), ("stop", round(95 * (1 - slipL), 4))], rS
+stS3 = copy.deepcopy(oA["state"])
+stS3["positions"], stS3["pending_orders"] = [], [dict(ordS, valid_until="2026-12-10")]
+oS3 = run("step", "--state", w("sS3.json", stS3), "--prices", w("pS3.json", {"asof": "2026-12-08", "mep": {"value": 1450.0}, "items": {"TST": {"ccy": "USD", "source": "t", "closes": [
+    {"date": "2026-12-07", "o": 100, "h": 101, "l": 99, "c": 100}]}}}), "--params", P, "--asof", "2026-12-08")
+pos3 = oS3["state"]["positions"][0]
+oS4 = run("step", "--state", w("sS4.json", oS3["state"]), "--prices", w("pS4.json", pxS1), "--params", P, "--asof", "2026-12-08")
+assert not oS4["closed"] and oS4["state"]["positions"][0]["last_eval"] == pos3["last_eval"] and oS4["state"]["positions"][0]["last_px"] == 97, oS4["closed"]
+oS5 = run("step", "--state", w("sS5.json", oS4["state"]), "--prices", w("pS5.json", pxS2), "--params", P, "--asof", "2026-12-09")
+assert [c["reason"] for c in oS5["closed"]] == ["stop"], oS5["closed"]
+print("S ok: provisoria sin fill, sin salida y sin vencimiento (marca a %s); con la oficial: %s y stop al día siguiente" % (oS4["state"]["positions"][0]["last_px"], rS))
+
+# T: carry_v3 sin exp_deval_monthly y emisor de ETF amplio con su límite de 35%
+t1 = run("carry", "--inputs", w("t1.json", {k: v for k, v in dict(v3b, fx_chg_20d=0.01, exp_deval_ref=0.012).items() if k != "exp_deval_monthly"}), "--params", P)
+assert t1["on"] == n2["on"] and t1["spread_ref"] == n2["spread_ref"] and any("exp_deval_monthly" in x for x in t1["warnings"]), t1
+stT = copy.deepcopy(stR)
+for x in stT["positions"]:
+    x.update(issuer="SPY", broad_etf=True, country="US")
+stT = run("step", "--state", w("sT0.json", stT), "--prices", w("pR.json", pxR), "--params", P, "--asof", "2026-12-08")["state"]
+ckT = {r["name"]: r for r in run("check", "--state", w("sT.json", stT), "--params", P)["limits"]}
+assert ckT["emisor:SPY"]["limit"] == 35.0 and ckT["riesgo_argentina_pct"]["value"] == 0, ckT
+print("T ok: carry_v3 sin exp_deval_monthly (misma señal), límite de ETF amplio en check")
+print("TODOS LOS TESTS OK (incl. P, Q, R, S y T)")
