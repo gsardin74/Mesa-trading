@@ -909,6 +909,11 @@ def main():
         if q.get("ar_cedears"):
             ds = [r for r in q["ar_cedears"].values() if r["symbol"].endswith("D") and r["symbol"][:-1] in q["ar_cedears"]]
             ced_d = [r["symbol"] for r in sorted(ds, key=lambda r: -((r.get("v") or 0) * (r.get("c") or 0)))[: dyn.get("cedears_top_d", 40)]]
+            # una especie D que ya tiene historia se sigue actualizando aunque salga del top por volumen: si no, su OHLC se
+            # congela (21 CEDEARs quedaron en el 7-dic) y una posición en ella se queda sin barras para fills y stops
+            seguidas = sorted(s_ for s_, m_ in (rjson(out, "hist/ar_meta.json", {}) or {}).items()
+                              if m_.get("kind") == "cedears_d_derivado" and s_ in q["ar_cedears"] and s_ not in ced_d)
+            ced_d += seguidas
             ar_list += [("cedears", s[:-1]) for s in ced_d]
         seen = set()
         splits = (uni.get("corporate_actions") or {}).get("splits") or {}
