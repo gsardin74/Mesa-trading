@@ -157,6 +157,46 @@ def w_lrs(st, day):
     return w
 
 
+def ewma_sigma(st, day, w, lam=0.94, n=250):
+    """σ diaria EWMA (media cero, pesos normalizados) de la canasta con los pesos w, sobre los últimos n retornos de cierre
+    en fechas comunes. None si no hay n retornos."""
+    tot = sum(w.values())
+    ser = {s: {d: b["c"] for d, b in st["px"][s].items() if d <= day} for s in w}
+    common = sorted(set.intersection(*[set(v) for v in ser.values()]))[-(n + 1):]
+    if len(common) < n + 1:
+        return None
+    r = [sum(w[s] / tot * (ser[s][common[i]] / ser[s][common[i - 1]] - 1) for s in w) for i in range(1, len(common))]
+    num = sum(lam ** k * x * x for k, x in enumerate(reversed(r)))
+    den = sum(lam ** k for k in range(len(r)))
+    return math.sqrt(num / den)
+
+
+def w_lrs_var(st, day):
+    """lrs_v2 (registrada 2026-12-13, CP-2 opción A): la señal de lrs_v1 con tope de VaR 95% a 1 día del núcleo solo.
+    Nocional compatible total = var_limit / (z × σ), σ = EWMA de la canasta con los pesos de la señal; si el objetivo total
+    lo supera, los dos índices se escalan en la misma proporción. Sin σ (menos de 250 retornos), sin posición."""
+    c = st["cfg"]["params"]
+    w = w_lrs(st, day)
+    dg = st.setdefault("diag", {})
+    if not w:
+        dg["last"] = {"date": day, "target_pct": 0.0, "scale": None}
+        return w
+    tot = sum(w.values())
+    sig = ewma_sigma(st, day, w, c["lambda"], c["min_obs"])
+    count = day >= st.get("count_from", "")  # el forward cuenta desde su inicio (antes sólo se calcula la señal pendiente)
+    dg["signal_days"] = dg.get("signal_days", 0) + count
+    if sig is None:
+        dg["last"] = {"date": day, "target_pct": round(tot * 100, 2), "sigma_d": None, "scale": 0.0}
+        return {}
+    comp = c["var_limit"] / (c["z"] * sig)
+    scale = min(1.0, comp / tot)
+    if scale < 1:
+        dg["capped_days"] = dg.get("capped_days", 0) + count
+    dg["last"] = {"date": day, "sigma_d_pct": round(sig * 100, 4), "nocional_compatible_pct": round(comp * 100, 2),
+                  "target_pct": round(tot * 100, 2), "scale": round(scale, 4)}
+    return {s: v * scale for s, v in w.items()}
+
+
 def w_sector(st, day):
     spy = [b["c"] for d, b in sorted(st["bench"].items()) if d <= day]
     if len(spy) < 200 or spy[-1] <= sma(spy, 200):
@@ -191,9 +231,9 @@ def w_armom(st, day):
     return {s: 1 / 3 for s in top}
 
 
-RULES = {"lrs_v1": (w_lrs, {}, "us"), "trend_multi_v1": (w_trend, {"BTC": "crypto"}, "us"), "rsi2_us_v1": (w_rsi2, {}, "us"), "sector_mom_v1": (w_sector, {}, "us"),
+RULES = {"lrs_v1": (w_lrs, {}, "us"), "lrs_v2": (w_lrs_var, {}, "us"), "trend_multi_v1": (w_trend, {"BTC": "crypto"}, "us"), "rsi2_us_v1": (w_rsi2, {}, "us"), "sector_mom_v1": (w_sector, {}, "us"),
          "crypto_trend_v1": (w_crypto, {}, "crypto"), "ar_mom_v1": (w_armom, {}, "ar_usd")}
-COST_KEY = {"lrs_v1": lambda s: ("cfd", "Exness", "USD"), "trend_multi_v1": lambda s: ("crypto", "Binance", "USD") if s == "BTC" else ("cedear", "Cocos", "USD"),
+COST_KEY = {"lrs_v1": lambda s: ("cfd", "Exness", "USD"), "lrs_v2": lambda s: ("cfd", "Exness", "USD"), "trend_multi_v1": lambda s: ("crypto", "Binance", "USD") if s == "BTC" else ("cedear", "Cocos", "USD"),
             "rsi2_us_v1": lambda s: ("cfd", "Exness", "USD"), "sector_mom_v1": lambda s: ("cedear", "Cocos", "USD"),
             "crypto_trend_v1": lambda s: ("crypto", "Binance", "USD"), "ar_mom_v1": lambda s: ("stock_ar", "Cocos", "ARS")}
 
@@ -204,10 +244,12 @@ def cost_frac(sid, sym):
 
 
 # ---------------- simulador ----------------
-def simulate(sid, st, cal, start=None):
+def simulate(sid, st, cal, start=None, diag=None):
     fn = RULES[sid][0]
     st = dict(st)
     st["hold"] = {}
+    st["diag"] = diag if diag is not None else {}
+    st["count_from"] = start or ""
     cash, qty, nav_hist, trades, pending = INIT, {}, [], [], None
     band = 0.02
     started = False
@@ -306,9 +348,11 @@ def main():
             continue
         cal_src = px[assets[0]] if kind != "us" else (bench or px[assets[0]])
         cal = sorted(cal_src)
-        st = {"assets": assets, "px": px, "freq": cfg["freq"], "bench": bench}
-        bt, bt_trades, _, _ = simulate(sid, st, cal)
-        fw, fw_trades, fw_qty, fw_pending = simulate(sid, st, cal, start=FWD)
+        st = {"assets": assets, "px": px, "freq": cfg["freq"], "bench": bench, "cfg": cfg}
+        fwd = cfg.get("forward_start", FWD)  # una regla registrada después del 2026-12-07 corre forward desde su publicación
+        bt_diag, fw_diag, now_diag = {}, {}, {}
+        bt, bt_trades, _, _ = simulate(sid, st, cal, diag=bt_diag)
+        fw, fw_trades, fw_qty, fw_pending = simulate(sid, st, cal, start=fwd, diag=fw_diag)
         # benchmark SPY en el mismo período
         def bench_curve(hist):
             if not hist or not bench:
@@ -316,9 +360,9 @@ def main():
             b0 = next((bench[d]["c"] for d, _ in hist if d in bench), None)
             return [(d, round((bench[d]["c"] / b0 - 1) * 100, 3)) for d, _ in hist if d in bench and b0]
         last_day = cal[-1]
-        now_w = fn(dict(st, hold={}), last_day) if sid != "rsi2_us_v1" else None
+        now_w = fn(dict(st, hold={}, diag=now_diag), last_day) if sid != "rsi2_us_v1" else None
         rec = {"id": sid, "name": cfg["name"], "status": cfg.get("status", "activa"), "status_note": cfg.get("status_note"), "family": cfg["family"], "freq": cfg["freq"], "venue": cfg["venue"], "rule": cfg["rule"],
-               "assets": assets, "missing": missing, "asof": last_day, "forward_start": FWD,
+               "assets": assets, "missing": missing, "asof": last_day, "forward_start": fwd,
                "backtest": metrics(bt, bt_trades),
                "backtest_curve": [(d, round((v / INIT - 1) * 100, 2)) for d, v in weekly(bt)],
                "backtest_bench": [(d, v) for d, v in bench_curve(weekly(bt))] if kind != "ar_usd" else [],
@@ -330,10 +374,14 @@ def main():
                "target_next": {k: round(v, 4) for k, v in (fw_pending or {}).items()} if fw_pending is not None else None,
                "signal_now": {k: round(v, 4) for k, v in (now_w or {}).items()} if now_w is not None else None,
                "engine_version": E.ENGINE_VERSION, "params_version": P.d.get("version")}
+        if bt_diag or now_diag:  # lrs_v2: tope de VaR (días con señal y con tope en backtest y forward; cálculo del último cierre)
+            rec["var_cap"] = {"params": cfg.get("params"), "now": now_diag.get("last"),
+                              "backtest": {"dias_con_senal": bt_diag.get("signal_days", 0), "dias_con_tope": bt_diag.get("capped_days", 0)},
+                              "forward": {"dias_con_senal": fw_diag.get("signal_days", 0), "dias_con_tope": fw_diag.get("capped_days", 0)}}
         with open(os.path.join(A.data, "strategies", sid + ".json"), "w") as f:
             json.dump(rec, f, ensure_ascii=False, separators=(",", ":"))
         index.append({k: rec[k] for k in ("id", "name", "status", "status_note", "family", "freq", "venue", "rule", "asof", "forward_start", "backtest", "forward",
-                                          "positions_now", "signal_now", "missing")} |
+                                          "positions_now", "signal_now", "missing")} | ({"var_cap": rec["var_cap"]} if "var_cap" in rec else {}) |
                      {"forward_cum_pct": rec["forward_curve"][-1][1] if rec["forward_curve"] else 0.0,
                       "bench_cum_pct": rec["forward_bench"][-1][1] if rec["forward_bench"] else 0.0})
         print(sid, "bt", rec["backtest"].get("cagr_pct"), "sharpe", rec["backtest"].get("sharpe"), "dd", rec["backtest"].get("maxdd_pct"),

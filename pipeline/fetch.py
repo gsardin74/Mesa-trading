@@ -21,6 +21,7 @@ NOW = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
 TODAY = NOW.date()
 STAMP = NOW.isoformat().replace("+00:00", "Z")
 MANIFEST = {}
+EMPTY_OK = ("calendar:", "news", "nasdaq_bar:")  # fuentes que pueden venir vacías sin que sea una falla
 
 
 def log(*a):
@@ -49,8 +50,11 @@ def source(name, fn, *a, **kw):
     t = time.time()
     try:
         res = fn(*a, **kw)
-        MANIFEST[name] = {"ok": True, "ts": STAMP, "ms": int((time.time() - t) * 1000),
-                          "n": len(res) if hasattr(res, "__len__") else None}
+        n = len(res) if hasattr(res, "__len__") else None
+        empty = n == 0 and not name.startswith(EMPTY_OK)
+        MANIFEST[name] = {"ok": not empty, "ts": STAMP, "ms": int((time.time() - t) * 1000), "n": n}
+        if empty:
+            MANIFEST[name]["error"] = "respuesta vacía"
         return res
     except Exception as e:  # noqa: BLE001
         MANIFEST[name] = {"ok": False, "ts": STAMP, "ms": int((time.time() - t) * 1000), "error": repr(e)[:240]}
@@ -115,6 +119,7 @@ def merge_hist(old, new, keep=900):
 # ---------------- eventos corporativos (splits) ----------------
 SUSPECT = []
 PROV_INFO = None  # barras provisorias de EE.UU. de esta corrida
+AR_PROV_INFO = None  # barras provisorias de BYMA en engine/prices_universe.json de esta corrida
 
 
 def adjust_splits(rows, events):
@@ -138,15 +143,24 @@ def adjust_splits(rows, events):
     return rows
 
 
-def flag_jumps(sym, rows, lo=0.25, hi=4.0):
-    """Saltos de un día > 4x que no revierten en 3 ruedas: posible split o cambio de ratio sin ajustar."""
+def flag_jumps(sym, rows, lo=0.25, hi=4.0, ref=None):
+    """Saltos de un día fuera de [lo, hi] que no revierten en 3 ruedas: posible split o cambio de ratio sin ajustar.
+    No cuenta la vuelta de un error de un día (el precio vuelve al de dos ruedas antes). Con ref (cierres del subyacente
+    en USD por fecha), sólo si el subyacente no hizo el mismo salto: así se detectan cambios de ratio de CEDEARs (3:1)."""
     c = [(r["date"], float(r["c"])) for r in rows if r.get("c") not in (None, "")]
     for i in range(1, len(c)):
         x = c[i][1] / c[i - 1][1] if c[i - 1][1] else 1
         if x < lo or x > hi:
             nxt = [v for _, v in c[i + 1:i + 4]]
-            if not any(lo <= v / c[i - 1][1] <= hi for v in nxt):
-                SUSPECT.append({"symbol": sym, "date": c[i][0], "factor": round(1 / x, 3)})
+            if any(lo <= v / c[i - 1][1] <= hi for v in nxt):
+                continue
+            if any(c[i - k][1] and lo <= c[i][1] / c[i - k][1] <= hi for k in range(2, min(5, i + 1))):
+                continue  # deshace un error de 1 a 3 ruedas (vuelve al nivel previo)
+            if ref:
+                a, b = ref.get(c[i - 1][0]), ref.get(c[i][0])
+                if a and b and abs((b / a) / x - 1) < 0.3:
+                    continue  # el subyacente hizo el mismo movimiento (split del subyacente sin ajustar en ambos)
+            SUSPECT.append({"symbol": sym, "date": c[i][0], "factor": round(1 / x, 3)} | ({"tipo": "cambio de ratio de CEDEAR"} if ref is not None else {}))
 
 
 # ---------------- BYMA y EE.UU. en vivo (data912) ----------------
@@ -159,9 +173,41 @@ def fetch_live(out):
     for key, ep in LIVE_EP.items():
         rows = source("d912_" + ep, get_json, "%s/live/%s" % (D912, ep))
         if rows:
+            extra = {}
+            if key.startswith("ar_") and not any((r.get("v") or 0) > 0 for r in rows):
+                rows, extra = carry_last_session(rjson(out, "quotes/%s.json" % key, {}) or {}, rows, rjson(out, "hist/feriados_ar.json", []) or [])
             q[key] = {r["symbol"]: r for r in rows if r.get("symbol")}
-            wjson(out, "quotes/%s.json" % key, {"fetched_at": STAMP, "source": "data912.com /live/" + ep, "rows": rows})
+            wjson(out, "quotes/%s.json" % key, {"fetched_at": STAMP, "source": "data912.com /live/" + ep, **extra, "rows": rows})
     return q
+
+
+def carry_last_session(prev, rows, feriados=()):
+    """BYMA sin rueda (feriado o día sin operaciones: todas las filas con v = 0 y sin puntas): se conserva el último
+    precio de hoy y se arrastran puntas, volumen y operaciones de la última rueda con operaciones, con su fecha
+    (asof_rueda) y la marca sin_rueda. Así la regla de liquidez y de spread no se queda sin datos."""
+    pf = prev.get("fetched_at") or ""
+    try:  # rueda de la consulta anterior: hora argentina; antes de las 11 es la rueda previa; sin fines de semana ni feriados
+        art = dt.datetime.fromisoformat(pf.replace("Z", "+00:00")) - dt.timedelta(hours=3)
+        d = art.date() - dt.timedelta(days=1 if art.hour < 11 else 0)
+        while d.weekday() >= 5 or d.isoformat() in set(feriados if isinstance(feriados, list) else []):
+            d -= dt.timedelta(days=1)
+        prev_day = d.isoformat()
+    except ValueError:
+        prev_day = None
+    old = {r.get("symbol"): r for r in prev.get("rows") or []}
+    out, n = [], 0
+    for r in rows:
+        o = old.get(r.get("symbol")) or {}
+        if (o.get("v") or 0) > 0:
+            r = dict(r)
+            for k in ("px_bid", "px_ask", "q_bid", "q_ask", "v", "q_op"):
+                if k in o:
+                    r[k] = o[k]
+            r["sin_rueda"] = True
+            r["asof_rueda"] = o.get("asof_rueda") or prev_day
+            n += 1
+        out.append(r)
+    return out, {"sin_rueda": True, "nota": "BYMA sin operaciones en esta consulta: puntas, v y q_op son de la última rueda con operaciones (asof_rueda); c es el último publicado", "filas_arrastradas": n}
 
 
 def usd_species(sym, symbols):
@@ -311,6 +357,20 @@ def vix_hist():
 
 def vix_live():
     return nasdaq_quote("VIX", "index")
+
+
+def cboe_vix_quote():
+    """Cotización diferida del VIX en el CDN de CBOE: después de las 16:15 ET es el cierre del día, que el histórico
+    (VIX_History.csv) recién publica al día siguiente."""
+    j = get_json("https://cdn.cboe.com/api/global/delayed_quotes/quotes/_VIX.json", headers=UA_BROWSER, timeout=30)
+    d = (j or {}).get("data") or {}
+    px = num(d.get("current_price")) or num(d.get("close"))
+    ts = str(d.get("last_trade_time") or j.get("timestamp") or "")
+    if px is None or len(ts) < 10:
+        raise ValueError("formato inesperado: %s" % sorted(d)[:12])
+    prev = num(d.get("prev_day_close"))
+    return {"px": px, "date": ts[:10], "ts": ts, "chg_pct": round((px / prev - 1) * 100, 3) if prev else num(d.get("price_change_percent")),
+            "o": num(d.get("open")), "h": num(d.get("high")), "l": num(d.get("low"))}
 
 
 # ---------------- Argentina (argentinadatos) ----------------
@@ -580,12 +640,20 @@ def build_latest(out, q, extra):
         r = us.get(sym)
         if r and r.get("c"):
             put(sym, r["c"], r.get("pct_change"), "USD", "data912 usa_stocks")
-    vl = extra.get("vix_live")
-    if vl and vl.get("px"):
-        put("VIX", vl["px"], vl.get("chg_pct"), "pts", "nasdaq.com (índice)")
-    else:
-        c, ch, d = last_two(rcsv(out, "hist/vix.csv"))
-        put("VIX", c, ch, "pts", "cboe.com (cierre)", d)
+    # VIX: el dato más nuevo entre el histórico de CBOE (cierre), la cotización diferida de CBOE y FRED VIXCLS (respaldo)
+    cands = []
+    c, ch, d = last_two(rcsv(out, "hist/vix.csv"))
+    if c is not None:
+        cands.append((d, 2, c, ch, "cboe.com (cierre)"))
+    vq = extra.get("vix_quote")
+    if vq and vq.get("px"):
+        cands.append((vq["date"], 1, vq["px"], vq.get("chg_pct"), "cboe.com (cotización diferida, %s)" % vq.get("ts", "")[:16]))
+    fv = [r for r in rcsv(out, "hist/fred/VIXCLS.csv") if r.get("v") not in (None, "")]
+    if fv:
+        cands.append((fv[-1]["date"], 0, float(fv[-1]["v"]), round((float(fv[-1]["v"]) / float(fv[-2]["v"]) - 1) * 100, 3) if len(fv) > 1 else None, "FRED VIXCLS"))
+    if cands:
+        d, _, c, ch, src = max(cands)
+        put("VIX", c, ch, "pts", src, d)
     fmap = {"UST3M": "DGS3MO", "UST2Y": "DGS2", "UST10Y": "DGS10", "UST30Y": "DGS30", "REAL10Y": "DFII10", "BE10Y": "T10YIE",
             "HY_OAS": "BAMLH0A0HYM2", "IG_OAS": "BAMLC0A0CM", "USD_BROAD": "DTWEXBGS", "WTI": "DCOILWTICO", "SOFR": "SOFR"}
     for k, sid in fmap.items():
@@ -708,8 +776,13 @@ def engine_prices(out, q, latest, uni):
         if rr:
             items[key] = {"ccy": ccy, "source": src, "closes": rr}
 
+    pv = PROV_INFO or {}
     for sym in uni["us_etfs"] + uni["us_stocks"]:
         add(sym + ".US", rcsv(out, "hist/us/%s.csv" % sym), "USD", "nasdaq.com OHLC")
+        if sym in (pv.get("symbols") or []) and sym + ".US" in items:
+            for r in items[sym + ".US"]["closes"]:
+                if r["date"] == pv.get("date"):
+                    r["provisional"] = True  # sólo marca el NAV: el motor no la usa para fills ni salidas
     for f in sorted(os.listdir(os.path.join(out, "hist/ar"))) if os.path.isdir(os.path.join(out, "hist/ar")) else []:
         sym = f[:-4]
         ccy = "USD" if (sym.endswith(("D", "C")) and sym[:-1] in (uni["ar_bonds"] + [x[:-1] for x in uni["ar_bonds"]])) else "ARS"
@@ -728,8 +801,28 @@ def engine_prices(out, q, latest, uni):
             items.setdefault("__tmp_" + sym, {"ccy": rec[2], "source": "data912 /live (cierre archivado)", "closes": []})["closes"].append({"date": day, "c": rec[0]})
     for k in [k for k in items if k.startswith("__tmp_")]:
         items[k[6:]] = items.pop(k)
+    # BYMA: si la rueda de hoy terminó (archivo de cierres de hoy) y /historical todavía no trae la barra, se agrega una
+    # barra provisoria con el cierre del día (sin apertura, máximo ni mínimo) que la completa siguiente reemplaza
+    global AR_PROV_INFO
+    archs = [(f[:-5], (rjson(out, "closes/" + f, {}) or {}).get("px") or {}) for f in files[-5:]]  # últimas ruedas archivadas
+    ar_prov = {}
+    for sym in sorted(f[:-4] for f in os.listdir(os.path.join(out, "hist/ar"))) if archs and os.path.isdir(os.path.join(out, "hist/ar")) else []:
+        it = items.get(sym)
+        if not it or not it["closes"]:
+            continue
+        for day, arch in archs:
+            rec = arch.get(sym)
+            if rec and rec[0] and (rec[1] or 0) > 0 and day > it["closes"][-1]["date"]:
+                it["closes"].append({"date": day, "c": float(rec[0]), "provisional": True})
+                ar_prov.setdefault(day, []).append(sym)
+    AR_PROV_INFO = {"dates": {d: len(v) for d, v in sorted(ar_prov.items())}, "n": sum(len(v) for v in ar_prov.values()),
+                    "symbols": sorted({s_ for v in ar_prov.values() for s_ in v}),
+                    "nota": "cierre de data912 /live archivado (sin apertura, máximo ni mínimo) para ruedas que /historical todavía no publicaba; marca el NAV, sin fills ni salidas; la completa siguiente la reemplaza por la oficial cuando llega"} if ar_prov else None
     mep_hist = rcsv(out, "hist/mep.csv")
     mep_by = {r["date"]: float(r["mep"]) for r in mep_hist[-40:] if r.get("mep")}
+    for day, arch in archs:  # MEP de las ruedas sin barra oficial de AL30/AL30D, con los cierres archivados
+        if day not in mep_by and (arch.get("AL30") or [0])[0] and (arch.get("AL30D") or [0])[0]:
+            mep_by[day] = round(float(arch["AL30"][0]) / float(arch["AL30D"][0]), 4)
     mep = (latest["items"].get("MEP") or {}).get("px")
     return {"asof": TODAY.isoformat(), "generated_at": STAMP, "mep": {"value": mep, "source": (latest["items"].get("MEP") or {}).get("src")},
             "mep_by_date": mep_by, "items": items,
@@ -758,7 +851,8 @@ def main():
                 last, opn = float(t["c"][0]), float(t["o"])
                 cx[k] = {"px": last, "chg_pct": round((last / opn - 1) * 100, 3) if opn else None}
         extra["crypto_ticker"] = cx
-    extra["vix_live"] = None  # sin fuente intradía gratuita confiable: se usa el cierre diario de CBOE
+    extra["vix_live"] = None  # Nasdaq no publica el índice VIX ('sin precio'); se usa la cotización diferida de CBOE
+    extra["vix_quote"] = source("cboe_vix_quote", cboe_vix_quote)
     usq = {}
     for sym in ("SPY", "QQQ", "IWM", "DIA", "GLD", "TLT", "USO", "HYG", "EEM", "UUP", "IBIT", "SLV"):
         r = source("nasdaq_quote:" + sym, nasdaq_quote, sym, "etf")
@@ -844,7 +938,11 @@ def main():
             time.sleep(0.15)
             if rows:
                 merged = adjust_splits(merge_hist(rcsv(out, "hist/ar/%s.csv" % sym), rows), splits.get(sym, []))
-                flag_jumps(sym, merged)
+                if kind == "cedears":  # un cambio de ratio 3:1 no llega al umbral de 4x: umbral 1,8x y cruce con el subyacente
+                    ref = {r["date"]: float(r["c"]) for r in rcsv(out, "hist/us/%s.csv" % sym) if r.get("c")}
+                    flag_jumps(sym, merged, 1 / 1.8, 1.8, ref)
+                else:
+                    flag_jumps(sym, merged)
                 wcsv(out, "hist/ar/%s.csv" % sym, merged, ["date", "o", "h", "l", "c", "v"])
                 pool = set(q.get("ar_bonds") or {}) | set(q.get("ar_corp") or {}) | set(uni["ar_bonds"])
                 meta[sym] = {"kind": kind, "ccy": "USD" if (kind == "bonds" and usd_species(sym, pool)) else "ARS",
@@ -1020,7 +1118,9 @@ def main():
     if a.mode == "full":
         wjson(out, "engine/prices_universe.json", engine_prices(out, q, latest, uni))
     # manifest: conserva el último estado de las fuentes que este modo no corrió
-    srcs = dict(prev_manifest.get("sources") or {})
+    # una completa corre todas las fuentes vigentes: lo que no corrió ya no se pide (símbolos que salieron de las listas
+    # dinámicas, fuentes reemplazadas) y se descarta; en vivo se conserva el estado de la última completa
+    srcs = {} if a.mode == "full" else dict(prev_manifest.get("sources") or {})
     srcs.update(MANIFEST)
     srcs.pop("us_provisional_bars", None)
     nohist = sorted(k for k, v in MANIFEST.items() if not v.get("ok") and k.startswith("d912_hist") and "sin historia" in v.get("error", ""))
@@ -1028,12 +1128,17 @@ def main():
         srcs.pop(k, None)
     real = {k: v for k, v in MANIFEST.items() if k not in nohist}
     ok = sum(1 for v in real.values() if v.get("ok"))
+    lim = (NOW - dt.timedelta(hours=26)).isoformat().replace("+00:00", "Z")
+    stale = sorted(k for k, v in srcs.items() if v.get("ok") and str(v.get("ts", "")) < lim)
     wjson(out, "manifest.json", {"generated_at": STAMP, "mode": a.mode, "ok": ok, "failed": len(real) - ok,
-                                 "failed_sources": sorted(k for k, v in real.items() if not v.get("ok")),
-                                 "no_history_in_source": [k.split(":", 1)[1] for k in nohist],
+                                 "failed_sources": sorted(set(k for k, v in srcs.items() if not v.get("ok")) | set(stale)),
+                                 "failed_this_run": sorted(k for k, v in real.items() if not v.get("ok")),
+                                 "stale_sources": stale,
+                                 "no_history_in_source": [k.split(":", 1)[1] for k in nohist] if a.mode == "full" else prev_manifest.get("no_history_in_source", []),
                                  "suspect_splits": SUSPECT if a.mode == "full" else prev_manifest.get("suspect_splits", []),
                                  "last_full": STAMP if a.mode == "full" else prev_manifest.get("last_full"),
                                  "us_provisional_bars": PROV_INFO if a.mode == "full" else prev_manifest.get("us_provisional_bars"),
+                                 "ar_provisional_bars": AR_PROV_INFO if a.mode == "full" else prev_manifest.get("ar_provisional_bars"),
                                  "sources": srcs})
     log("modo %s: %d fuentes ok, %d fallidas" % (a.mode, ok, len(real) - ok))
 

@@ -1,5 +1,5 @@
 {
-    "_doc": "Estrategias reglables pre-registradas. Las reglas quedan congeladas por versión: cambiar una regla es una estrategia nueva (id nuevo), no una edición. El registro forward arranca en forward_start y se recalcula todos los días con los datos realizados.",
+    "_doc": "Estrategias reglables pre-registradas. Las reglas quedan congeladas por versión: cambiar una regla es una estrategia nueva (id nuevo), no una edición. El registro forward arranca en forward_start y se recalcula todos los días con los datos realizados. Una estrategia registrada después puede tener su propio forward_start (desde su publicación).",
     "forward_start": "2026-12-07",
     "initial_capital": 10000,
     "strategies": [
@@ -15,6 +15,26 @@
             ],
             "status": "activa",
             "rule": "Diario: para S&P 500 (US500, proxy SPY) y Nasdaq 100 (USTEC, proxy QQQ), mitad del capital en cada uno. Si el cierre supera su media de 200 ruedas, nocional de 1,5 veces esa mitad (0,75 del capital por índice); si no, esa mitad en cash. Ejecución en la apertura siguiente; rebalanceo del nocional si se desvía más de 2% del capital. CFD en Exness swap-free: sin costo de financiación (supuesto a confirmar en la especificación de la cuenta). Registrada el 2026-12-07 (Gayed y Bilello 2016; backtest S&P 1928-2026 de la mesa)."
+        },
+        {
+            "id": "lrs_v2",
+            "name": "Núcleo con tope de VaR (lrs_v1 + VaR 3,5%)",
+            "family": "tendencia",
+            "freq": "daily",
+            "venue": "Exness (CFD US500 y USTEC, swap-free)",
+            "assets": [
+                "SPY",
+                "QQQ"
+            ],
+            "status": "activa",
+            "forward_start": "2026-12-14",
+            "params": {
+                "var_limit": 0.035,
+                "z": 1.645,
+                "lambda": 0.94,
+                "min_obs": 250
+            },
+            "rule": "Diario: la señal, los activos, la ejecución en la apertura siguiente y la banda de rebalanceo de 2% del capital de lrs_v1, con tope de VaR 95% a 1 día del núcleo solo (charter sección 4). Nocional total = el menor entre el objetivo de lrs_v1 (0,75 del capital en cada índice con señal) y 3,5% / (1,645 × σ), con σ = volatilidad diaria EWMA (λ 0,94, media cero, últimos 250 retornos diarios de cierre de SPY y QQQ en fechas comunes) de la canasta con los pesos de la señal; si hay que recortar, los dos índices se escalan en la misma proporción. Sin 250 retornos, sin posición. CFD en Exness swap-free (supuesto a confirmar). Registrada el 2026-12-13 (CP-2 opción A, aprobada por Gastón); forward desde 2026-12-14. Se compara contra lrs_v1 (retorno, caída máxima y días con tope) y se decide a los 6 meses. lrs_v1 queda intacta."
         },
         {
             "id": "trend_multi_v1",
