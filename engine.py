@@ -1301,6 +1301,8 @@ def cmd_carry(a):
         # la implícita del mercado como control, mínimo = costo ida y vuelta por mes + premio, y freno por suba reciente del dólar
         ref = float(i["exp_deval_ref"])
         mkt = i.get("exp_deval_market")
+        if mkt in (None, ""):
+            warn.append("sin exp_deval_market: el control (b) usa %s" % ("exp_deval_monthly" if i.get("exp_deval_monthly") not in (None, "") else "la devaluación de referencia"))
         mkt = float(mkt) if mkt not in (None, "") else dev
         exp_ret = (1 + tem) if choice == "fija" else (1 + (cer_nominal if cer_nominal is not None else tem))
         spread = exp_ret - 1 - ref
