@@ -17,17 +17,37 @@ Comandos:
   shadow   marca y rebalancea un shadow book
   replay   simula una idea (rechazada o con otra política de salida) sobre un path de cierres
 
+Cambios 1.5 (2026-12-13): el núcleo sistemático (sleeve systematic) no suma riesgo a stop ni concentración por emisor
+(se controla por VaR/CVaR, margen y su tope); size del núcleo devuelve el delta contra lo que ya hay (banda de 2 puntos);
+riesgo Argentina por instrumento y no por venue; filas provisional: true sólo marcan (sin fills, salidas ni vencimientos);
+check usa el límite de ETF amplio; carry_v3 no exige exp_deval_monthly.
+
 Convenciones:
   qty en unidades del instrumento; valor = qty * px * multiplier (bonos y letras cotizan por 100 VN -> multiplier 0.01;
   opciones BYMA -> 100). ccy "ARS" se convierte a USD con el MEP; "USD" sin conversión.
   asset_class: stock_ar, cedear, bond, on, letra, option, cfd, fx_cfd, crypto. cfd/fx_cfd son derivados (sólo P&L en cash).
 """
-import argparse, json, math, copy, sys
+import argparse, json, math, copy
 import datetime as dt
 
-ENGINE_VERSION = "1.4"
+ENGINE_VERSION = "1.5"
 DERIV = {"cfd", "fx_cfd"}
 EPS = 1e-9
+AR_CLASSES = {"stock_ar", "bond", "on", "letra"}  # riesgo Argentina por instrumento (charter sección 5), no por venue
+AR_VENUES = {"BYMA", "A3", "MAE", "Cocos", "Balanz"}
+
+
+def country_of(o):
+    """País de riesgo: el campo country si viene; CEDEAR -> US; bonos, ONs, letras y acciones locales -> AR;
+    opciones en un venue local (BYMA vía Cocos o Balanz) -> AR; el resto GLOBAL."""
+    if o.get("country"):
+        return o["country"]
+    ac = o.get("asset_class")
+    if ac == "cedear":
+        return "US"
+    if ac in AR_CLASSES or (ac == "option" and o.get("venue") in AR_VENUES):
+        return "AR"
+    return "GLOBAL"
 
 
 # ---------------- utilidades ----------------
@@ -165,15 +185,25 @@ class Prices:
         ser, src = self.series(inst, obj)
         return (ser[-1][0], ser[-1][1], src) if ser else (None, None, None)
 
-    def bars(self, inst, obj=None):
-        """{fecha: {o, h, l, c}} sólo para filas con máximo y mínimo (OHLC). Proxy escalado si no hay precio directo."""
+    def _rows(self, inst, obj=None):
         it = self.items.get(inst)
         k = 1.0
         if not it and obj and obj.get("proxy") and obj.get("proxy_ratio"):
             it, k = self.items.get(obj["proxy"]), float(obj["proxy_ratio"])
+        return (it or {}).get("closes") or [], k
+
+    def prov(self, inst, obj=None):
+        """Fechas con barra provisoria (provisional: true): sirven para marcar el NAV, no para fills ni salidas
+        (charter secciones 7 y 10). El step siguiente las procesa con la barra oficial."""
+        rows, _ = self._rows(inst, obj)
+        return {D(r["date"]) for r in rows if r.get("provisional")}
+
+    def bars(self, inst, obj=None):
+        """{fecha: {o, h, l, c}} sólo para filas con máximo y mínimo (OHLC) y no provisorias. Proxy escalado si no hay precio directo."""
+        rows, k = self._rows(inst, obj)
         out = {}
-        for r in (it or {}).get("closes") or []:
-            if r.get("c") is None or r.get("h") is None or r.get("l") is None:
+        for r in rows:
+            if r.get("c") is None or r.get("h") is None or r.get("l") is None or r.get("provisional"):
                 continue
             c, h, l = float(r["c"]) * k, float(r["h"]) * k, float(r["l"]) * k
             o = float(r["o"]) * k if r.get("o") is not None else c
@@ -504,6 +534,10 @@ class Book:
         insts.update({x["instrument"]: x for x in st["positions"] if not x.get("closed")})
         sers = {i: self.px.series(i, obj) for i, obj in insts.items()}
         bars = {i: self.px.bars(i, obj) for i, obj in insts.items()}
+        provs = {i: self.px.prov(i, obj) for i, obj in insts.items()}
+        for i, pv in provs.items():
+            if pv:
+                self.out["audit"].append("barra provisoria de %s (%s): sólo marca, sin fills ni salidas" % (i, ", ".join(sorted(str(d) for d in pv))))
         days = sorted({d for ser, _ in sers.values() for d, _ in ser} |
                       {D(e["date"]) for e in events if D(e["date"]) <= asof})
         filled = set()
@@ -517,6 +551,8 @@ class Book:
                 c = dict(ser).get(day)
                 if c is None or day < D(o.get("valid_from") or asof) or (o.get("valid_until") and day > D(o["valid_until"])):
                     continue
+                if day in provs.get(o["instrument"], ()):
+                    continue  # barra provisoria: la orden se evalúa con la oficial en el step siguiente
                 bar = bars.get(o["instrument"], {}).get(day)
                 if o.get("action") == "close":
                     pos = next((x for x in st["positions"] if x["pos_id"] == o.get("pos_id") and not x.get("closed")), None)
@@ -550,8 +586,8 @@ class Book:
                     continue
                 ser, src = sers.get(pos["instrument"], ([], None))
                 c = dict(ser).get(day)
-                if c is None:
-                    continue
+                if c is None or day in provs.get(pos["instrument"], ()):
+                    continue  # sin precio o barra provisoria: no se evalúa ni se marca last_eval
                 for q, px, reason in self.eval_close(pos, day, c, bars.get(pos["instrument"], {}).get(day)):
                     self.exit_position(pos, q, day, px, reason, src)
                     if pos.get("closed"):
@@ -567,7 +603,8 @@ class Book:
                 continue
             ser, _ = sers.get(o["instrument"], ([], None))
             vu = D(o["valid_until"]) if o.get("valid_until") else None
-            last = ser[-1][0] if ser else None
+            pv = provs.get(o["instrument"], set())
+            last = next((d for d, _ in reversed(ser) if d not in pv), None) if ser else None  # última sesión oficial
             if vu and ((last and last >= vu) or asof > vu + dt.timedelta(days=3)):
                 self.idea_update(o.get("idea_id"), status="expired", expired={"date": str(asof), "reason": "no se llenó antes de valid_until"})
                 self.out["expired_orders"].append(o.get("idea_id") or o["instrument"])
@@ -642,7 +679,12 @@ def mark_and_metrics(st, p, px, asof, out):
         pos["notional_usd"] = rnd(notional)
         pos["upl_usd"] = rnd(upl - (pos["financing_usd"] if pos["asset_class"] in DERIV else 0))
         pos["upl_pct"] = rnd(upl / basis * 100, 2) if basis else None
-        rs = max(0.0, s * (pos["last_px"] - pos["stop"]) * pos["qty"] * m * fx) if pos.get("stop") is not None else notional
+        core = pos.get("sleeve") == "systematic"
+        if core:  # núcleo por regla: sin stop; su riesgo se mide por VaR/CVaR, margen y su tope (charter secciones 4 y 5)
+            rs = 0.0
+            pos["risk_basis"] = "nucleo: sin stop, riesgo por VaR"
+        else:
+            rs = max(0.0, s * (pos["last_px"] - pos["stop"]) * pos["qty"] * m * fx) if pos.get("stop") is not None else notional
         pos["risk_to_stop_usd"] = rnd(rs)
         mv_sum += mv
         gross += notional
@@ -654,10 +696,12 @@ def mark_and_metrics(st, p, px, asof, out):
             crypto += notional
         if pos["asset_class"] == "option" and s > 0:
             opt_prem += notional
-        country = pos.get("country") or ("US" if pos["asset_class"] == "cedear" else "AR" if pos.get("venue") in ("BYMA", "A3", "MAE") else "GLOBAL")
-        for key, val in (("by_sleeve", pos.get("sleeve") or "otro"), ("by_issuer", pos.get("issuer") or pos["instrument"]),
+        country = country_of(pos)
+        for key, val in (("by_sleeve", pos.get("sleeve") or "otro"), ("by_issuer", None if core else (pos.get("issuer") or pos["instrument"])),
                          ("by_sector", pos.get("sector") or "s/d"), ("by_country", country),
                          ("by_asset_class", pos["asset_class"]), ("by_ccy", pos["ccy"]), ("by_venue", pos.get("venue") or "s/d")):
+            if val is None:
+                continue  # el núcleo queda fuera de la concentración por emisor / ETF amplio (charter sección 5)
             expo[key][val] = expo[key].get(val, 0.0) + notional
         live.append(pos)
     st["positions"] = live
@@ -670,7 +714,7 @@ def mark_and_metrics(st, p, px, asof, out):
     init = float(p.d.get("initial_capital", 10000))
     st["pnl_total_usd"] = rnd(nav - init)
     st["pnl_total_pct"] = rnd((nav / init - 1) * 100, 2)
-    st["gross_pct"], st["net_pct"], st["open_risk_pct"] = pct(gross), pct(net), pct(open_risk)
+    st["gross_pct"], st["net_pct"], st["open_risk_pct"] = pct(gross), pct(net), pct(open_risk)  # riesgo abierto: sólo satélites
     st["mep"] = px.mep
     st["exposures_pct"] = {k: {kk: pct(vv) for kk, vv in v.items()} for k, v in expo.items()}
     st["crypto_pct"], st["option_premium_pct"], st["margin_used_pct"] = pct(crypto), pct(opt_prem), pct(margin)
@@ -949,21 +993,42 @@ def cmd_size(a):
             except (TypeError, ValueError, KeyError):
                 warns.append("orden del núcleo sin precio de referencia")
     if sleeve == "systematic":
+        # Núcleo por regla: el tamaño es el delta entre el objetivo y lo que ya hay del mismo instrumento (posiciones
+        # del núcleo + órdenes pendientes del núcleo), valuado al precio de referencia de la orden. Se rebalancea sólo si
+        # el desvío supera la banda (2 puntos del NAV, la misma de la regla registrada); el exceso se cierra con close y qty.
         max_sys = p.d["limits"].get("max_systematic_notional", 1.5)
+        band = p.d["limits"].get("systematic_band", 0.02)
         tgt = float(idea.get("target_notional_pct") or 0) / 100.0
-        caps["nocional_objetivo"] = tgt * nav / unit
+        held_q = sum(float(x["qty"]) * sgn(x.get("direction")) for x in st.get("positions", [])
+                     if not x.get("closed") and x.get("sleeve") == "systematic" and x.get("instrument") == idea["instrument"])
+        pend_q = sum(float(o["qty"]) * sgn(o.get("direction")) for o in st.get("pending_orders", [])
+                     if o.get("sleeve") == "systematic" and not o.get("action") and o.get("instrument") == idea["instrument"])
+        cur = (held_q + pend_q) * unit * s  # nocional actual en la dirección de la orden
+        delta = tgt * nav - cur
+        accion = "comprar" if delta > band * nav + EPS else "reducir" if delta < -band * nav - EPS else "nada"
+        if accion == "nada":
+            warns.append("dentro de la banda de %.0f puntos del NAV: actual %.2f%%, objetivo %.2f%%; no se opera" % (band * 100, cur / nav * 100, tgt * 100))
+        caps["nocional_objetivo"] = max(0.0, delta) / unit if accion == "comprar" else 0.0
         caps["tope_nucleo"] = max(0.0, max_sys * nav - sys_now / 100.0 * nav) / unit
         mr = p.margin_rate(venue, ac, idea.get("margin_class"))
         L_ = p.d["limits"]
         caps["margen"] = max(0.0, L_.get("max_margin", 0.30) * nav - (st.get("margin_used_pct") or 0) / 100.0 * nav) / (unit * mr) if mr else float("inf")
         binding = min(caps, key=caps.get)
         qty = floor_lot(max(0.0, caps[binding]), lot)
-        chk("cantidad_minima", qty, ">= lote %s" % lot, qty >= lot - EPS)
+        reducir = floor_lot(-delta / unit, lot) if accion == "reducir" else 0.0
+        if accion == "reducir":
+            warns.append("exceso sobre el objetivo: cerrar %s con action close y qty (actual %.2f%%, objetivo %.2f%%)" % (reducir, cur / nav * 100, tgt * 100))
+        if accion == "comprar":
+            chk("cantidad_minima", qty, ">= lote %s" % lot, qty >= lot - EPS)
+        else:
+            chk("sin_compra", accion, "comprar sólo si el objetivo supera lo actual en más de la banda", False, hard=True)
         chk("veto_risk", idea.get("id"), "sin veto", not any(v in vetoes for v in (idea.get("id"), idea["instrument"])))
         val = validate_idea(p, idea, Prices(jload(a.prices)) if getattr(a, "prices", None) else None)
         chk("validacion", len(val["errors"]), "0 errores: " + " | ".join(val["errors"])[:400] if val["errors"] else "0 errores", val["ok"])
         warns.extend(val["warnings"])
         jdump({"engine_version": ENGINE_VERSION, "ok": all(c["ok"] for c in checks if c["hard"]), "qty": qty, "binding_constraint": binding,
+               "accion": accion, "reducir_qty": reducir, "actual_pct": rnd(cur / nav * 100, 2), "objetivo_pct": rnd(tgt * 100, 2),
+               "delta_pct": rnd(delta / nav * 100, 2),
                "notional_usd": rnd(qty * unit), "notional_pct": rnd(qty * unit / nav * 100, 2), "risk_usd": None, "risk_pct": None,
                "rt_cost_pct": rnd(rt * 100, 3), "exit_policy": "regla", "family": "sistematico", "regime": reg_name,
                "checks": checks, "caps_qty": {k: rnd(v, 4) for k, v in caps.items()}, "warnings": warns}, a.out)
@@ -997,9 +1062,11 @@ def cmd_size(a):
         o_fx = fxu(o.get("ccy", "USD"), mep)
         o_not = float(o["qty"]) * o_px * float(o.get("multiplier", 1)) * o_fx
         o_pct = o_not / nav * 100
-        o_country = o.get("country") or ("US" if o["asset_class"] == "cedear" else "AR" if o.get("venue") in ("BYMA", "A3", "MAE") else "GLOBAL")
-        for key, val in (("by_issuer", o.get("issuer") or o["instrument"]), ("by_sector", o.get("sector") or "s/d"),
-                         ("by_country", o_country), ("by_sleeve", o.get("sleeve") or "otro")):
+        o_core = o.get("sleeve") == "systematic"
+        for key, val in (("by_issuer", None if o_core else (o.get("issuer") or o["instrument"])), ("by_sector", o.get("sector") or "s/d"),
+                         ("by_country", country_of(o)), ("by_sleeve", o.get("sleeve") or "otro")):
+            if val is None:
+                continue
             ex.setdefault(key, {})[val] = (ex.get(key, {}).get(val) or 0) + o_pct
         st["gross_pct"] = (st.get("gross_pct") or 0) + o_pct
         if o["asset_class"] == "crypto":
@@ -1019,7 +1086,7 @@ def cmd_size(a):
     caps["emisor"] = max(0.0, lim_iss * nav - (ex.get("by_issuer", {}).get(issuer, 0) or 0) / 100.0 * nav) / unit
     if idea.get("sector"):
         caps["sector"] = max(0.0, L["max_sector"] * nav - (ex.get("by_sector", {}).get(idea["sector"], 0) or 0) / 100.0 * nav) / unit
-    country = idea.get("country") or ("US" if ac == "cedear" else "AR" if idea.get("venue") in ("BYMA", "A3", "MAE") else "GLOBAL")
+    country = country_of(idea)
     if country == "AR":
         caps["riesgo_argentina"] = max(0.0, L["max_country_ar"] * nav - (ex.get("by_country", {}).get("AR", 0) or 0) / 100.0 * nav) / unit
     if ac == "crypto":
@@ -1079,15 +1146,16 @@ def cmd_check(a):
         rows.append({"name": name, "value": rnd(v, 2), "limit": limit, "util_pct": rnd(util, 1),
                      "status": "breach" if util > 100 else "warn" if util >= 80 else "ok"})
 
-    row("riesgo_abierto_total_pct", st.get("open_risk_pct"), L["max_open_risk"] * 100)
+    row("riesgo_abierto_total_pct", st.get("open_risk_pct"), L["max_open_risk"] * 100)  # satélites (el núcleo va por VaR)
     sysp = (ex.get("by_sleeve") or {}).get("systematic") or 0
     row("exposicion_bruta_satelites_pct", (st.get("gross_pct") or 0) - sysp, reg["gross"])
     row("nucleo_sistematico_pct", sysp, L.get("max_systematic_notional", 1.5) * 100)
     row("riesgo_argentina_pct", ex.get("by_country", {}).get("AR"), L["max_country_ar"] * 100)
     row("cripto_pct", st.get("crypto_pct"), L["max_crypto"] * 100)
     row("prima_opciones_pct", st.get("option_premium_pct"), L["max_option_premium"] * 100)
+    broad = {x.get("issuer") or x["instrument"] for x in st.get("positions", []) if x.get("broad_etf") and x.get("sleeve") != "systematic"}
     for k, v in (ex.get("by_issuer") or {}).items():
-        row("emisor:" + k, v, L["max_issuer"] * 100)
+        row("emisor:" + k, v, (L["max_broad_etf"] if k in broad else L["max_issuer"]) * 100)
     for k, v in (ex.get("by_sector") or {}).items():
         if k != "s/d":
             row("sector:" + k, v, L["max_sector"] * 100)
@@ -1197,7 +1265,13 @@ def cmd_carry(a):
     i = jload(a.inputs)
     warn = []
     tem = float(i["tem_monthly"])
-    dev = float(i["exp_deval_monthly"])
+    dev_in = i.get("exp_deval_monthly")
+    if dev_in in (None, ""):  # carry_v3 no lo usa para decidir: sólo para spread_usd_fija/cer informativos
+        dev_in = i.get("exp_deval_market") if i.get("exp_deval_market") not in (None, "") else i.get("exp_deval_ref")
+        if dev_in in (None, ""):
+            raise SystemExit("carry: falta exp_deval_monthly (v2) o exp_deval_ref / exp_deval_market (v3)")
+        warn.append("sin exp_deval_monthly: spread_usd_fija y spread_usd_cer informativos con exp_deval_market (o exp_deval_ref)")
+    dev = float(dev_in)
     rp_ok = float(i.get("rp_change_4w_bp") or 0) <= cfg["max_rp_change_bp"]
     infl = i.get("exp_infl_monthly")
     infl = float(infl) if infl not in (None, "") else None
@@ -1227,6 +1301,8 @@ def cmd_carry(a):
         # la implícita del mercado como control, mínimo = costo ida y vuelta por mes + premio, y freno por suba reciente del dólar
         ref = float(i["exp_deval_ref"])
         mkt = i.get("exp_deval_market")
+        if mkt in (None, ""):
+            warn.append("sin exp_deval_market: el control (b) usa %s" % ("exp_deval_monthly" if i.get("exp_deval_monthly") not in (None, "") else "la devaluación de referencia"))
         mkt = float(mkt) if mkt not in (None, "") else dev
         exp_ret = (1 + tem) if choice == "fija" else (1 + (cer_nominal if cer_nominal is not None else tem))
         spread = exp_ret - 1 - ref
