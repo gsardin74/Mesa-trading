@@ -362,7 +362,8 @@ def vix_live():
 def cboe_vix_quote():
     """Cotización diferida del VIX en el CDN de CBOE: después de las 16:15 ET es el cierre del día, que el histórico
     (VIX_History.csv) recién publica al día siguiente."""
-    j = get_json("https://cdn.cboe.com/api/global/delayed_quotes/quotes/_VIX.json", headers=UA_BROWSER, timeout=30)
+    j = get_json("https://cdn.cboe.com/api/global/delayed_quotes/quotes/_VIX.json", timeout=30,
+                 headers=dict(UA_BROWSER, Origin="https://www.cboe.com", Referer="https://www.cboe.com/tradable_products/vix/"))
     d = (j or {}).get("data") or {}
     px = num(d.get("current_price")) or num(d.get("close"))
     ts = str(d.get("last_trade_time") or j.get("timestamp") or "")
@@ -1129,11 +1130,17 @@ def main():
     real = {k: v for k, v in MANIFEST.items() if k not in nohist}
     ok = sum(1 for v in real.values() if v.get("ok"))
     lim = (NOW - dt.timedelta(hours=26)).isoformat().replace("+00:00", "Z")
+    # datos de mercado de EE.UU. que quedan atrás de la última rueda de SPY (p. ej. el VIX del día antes de que CBOE lo publique)
+    li = latest.get("items") or {}
+    ref_day = (rcsv(out, "hist/us/SPY.csv") or [{}])[-1].get("date")
+    lagging = [{"key": k, "date": li[k].get("date"), "ref": ref_day} for k in ("VIX",)
+               if k in li and ref_day and li[k].get("date") and li[k]["date"] < ref_day]
     stale = sorted(k for k, v in srcs.items() if v.get("ok") and str(v.get("ts", "")) < lim)
     wjson(out, "manifest.json", {"generated_at": STAMP, "mode": a.mode, "ok": ok, "failed": len(real) - ok,
                                  "failed_sources": sorted(set(k for k, v in srcs.items() if not v.get("ok")) | set(stale)),
                                  "failed_this_run": sorted(k for k, v in real.items() if not v.get("ok")),
                                  "stale_sources": stale,
+                                 "lagging": lagging,
                                  "no_history_in_source": [k.split(":", 1)[1] for k in nohist] if a.mode == "full" else prev_manifest.get("no_history_in_source", []),
                                  "suspect_splits": SUSPECT if a.mode == "full" else prev_manifest.get("suspect_splits", []),
                                  "last_full": STAMP if a.mode == "full" else prev_manifest.get("last_full"),
