@@ -21,6 +21,10 @@ Cambios 1.5 (2026-12-13): el núcleo sistemático (sleeve systematic) no suma ri
 (se controla por VaR/CVaR, margen y su tope); size del núcleo devuelve el delta contra lo que ya hay (banda de 2 puntos);
 riesgo Argentina por instrumento y no por venue; filas provisional: true sólo marcan (sin fills, salidas ni vencimientos);
 check usa el límite de ETF amplio; carry_v3 no exige exp_deval_monthly.
+Cambios 1.6 (2026-12-15, aprobados por Gastón el 13-dic): órdenes de cripto válidas desde el día UTC siguiente a la
+decisión (ENG_20261213_1); carry_v4 con las dos ramas, costo propio del CER y banda de indiferencia (AR_20261211_1);
+NAV y retorno también sin el interés del cash, y 60/40 sin interés (BO_20261208_2); SPY desde la primera apertura
+del libro (CIOW_20261212_1).
 
 Convenciones:
   qty en unidades del instrumento; valor = qty * px * multiplier (bonos y letras cotizan por 100 VN -> multiplier 0.01;
@@ -30,7 +34,7 @@ Convenciones:
 import argparse, json, math, copy
 import datetime as dt
 
-ENGINE_VERSION = "1.5"
+ENGINE_VERSION = "1.6"
 DERIV = {"cfd", "fx_cfd"}
 EPS = 1e-9
 AR_CLASSES = {"stock_ar", "bond", "on", "letra"}  # riesgo Argentina por instrumento (charter sección 5), no por venue
@@ -541,6 +545,17 @@ class Book:
         days = sorted({d for ser, _ in sers.values() for d, _ in ser} |
                       {D(e["date"]) for e in events if D(e["date"]) <= asof})
         filled = set()
+
+        def start_day(o):
+            """Primer día en que vale la orden. Cripto (sesión = día UTC): el día UTC siguiente a la decisión, porque el
+            CIO decide a mitad del día y el rango de ese día incluye horas anteriores a la orden (ENG_20261213_1)."""
+            d0 = D(o.get("valid_from") or asof)
+            ac = o.get("asset_class")
+            if ac is None and o.get("action") == "close":
+                pos = next((x for x in st["positions"] if x["pos_id"] == o.get("pos_id")), None)
+                ac = pos.get("asset_class") if pos else None
+            return d0 + dt.timedelta(days=1) if ac == "crypto" else d0
+        starts = [start_day(o) for o in st["pending_orders"]]
         for day in days:
             for ev in sorted([e for e in events if D(e["date"]) == day], key=lambda e: e["type"]):
                 self.apply_event(ev, applied)
@@ -549,7 +564,7 @@ class Book:
                     continue
                 ser, src = sers.get(o["instrument"], ([], None))
                 c = dict(ser).get(day)
-                if c is None or day < D(o.get("valid_from") or asof) or (o.get("valid_until") and day > D(o["valid_until"])):
+                if c is None or day < starts[i] or (o.get("valid_until") and day > D(o["valid_until"])):
                     continue
                 if day in provs.get(o["instrument"], ()):
                     continue  # barra provisoria: la orden se evalúa con la oficial en el step siguiente
@@ -636,11 +651,17 @@ class Book:
         """Interés del cash USD ocioso desde la última fecha, sobre el saldo previo a las operaciones del período."""
         st, p, e = self.st, self.p, self.st["engine"]
         li = e.get("last_interest_date")
+        if "interest_cum_usd" not in e:  # estados anteriores a 1.6: semilla con lo acreditado hasta seeds.through
+            sd = p.d.get("seeds") or {}
+            e["interest_cum_usd"] = float(sd.get("cash_interest_usd", 0.0)) if li else 0.0
+            if li:
+                self.out["audit"].append("interés acumulado inicial %.2f USD (semilla de params al %s; estado al %s)" % (e["interest_cum_usd"], sd.get("through"), li))
         if li:
             days = (nav_day - D(li)).days
             if days > 0 and st["cash_usd"] > 0:
                 amt = st["cash_usd"] * p.d["cash_rate_usd"] * days / 365.0
                 st["cash_usd"] += amt
+                e["interest_cum_usd"] += amt
                 self.out["audit"].append("interés cash %.2f USD (%d días)" % (amt, days))
         if not li or nav_day > D(li):
             e["last_interest_date"] = str(nav_day)
@@ -735,23 +756,35 @@ def mark_and_metrics(st, p, px, asof, out):
     d, c, _ = px.last("SPY.US") if "SPY.US" in px.items else px.last("SPY")  # capa de datos: EE.UU. con sufijo .US
     if c is not None:
         if "spy_base" not in b:
-            b.update(spy_base=c, spy_last=c, spy_last_date=str(d), b6040=1.0)
-        elif d > D(b["spy_last_date"]):
-            r = c / b["spy_last"] - 1
-            days_ = (d - D(b["spy_last_date"])).days
-            b["b6040"] *= 1 + 0.6 * r + 0.4 * p.d["cash_rate_usd"] * days_ / 365.0
-            b["spy_last"], b["spy_last_date"] = c, str(d)
+            b.update(spy_base=c, spy_last=c, spy_last_date=str(d), b6040=1.0, b6040x=1.0)
+        else:
+            if "b6040x" not in b:  # estados anteriores a 1.6: 60/40 sin interés desde la semilla de params
+                b["b6040x"] = float((p.d.get("seeds") or {}).get("b6040_ex_interest", b["b6040"]))
+            if d > D(b["spy_last_date"]):
+                r = c / b["spy_last"] - 1
+                days_ = (d - D(b["spy_last_date"])).days
+                b["b6040"] *= 1 + 0.6 * r + 0.4 * p.d["cash_rate_usd"] * days_ / 365.0
+                b["b6040x"] *= 1 + 0.6 * r
+                b["spy_last"], b["spy_last_date"] = c, str(d)
+    fo = p.d.get("bench_first_open") or {}
     bench = {"spy_close": b.get("spy_last"), "spy_cum_pct": rnd((b["spy_last"] / b["spy_base"] - 1) * 100, 3) if b.get("spy_base") else None,
-             "b6040_cum_pct": rnd((b["b6040"] - 1) * 100, 3) if b.get("b6040") else None}
+             "b6040_cum_pct": rnd((b["b6040"] - 1) * 100, 3) if b.get("b6040") else None,
+             "b6040_ex_interes_cum_pct": rnd((b["b6040x"] - 1) * 100, 3) if b.get("b6040x") else None,
+             "spy_desde_primera_apertura_pct": rnd((b["spy_last"] / float(fo["spy_open"]) - 1) * 100, 3) if fo.get("spy_open") and b.get("spy_last") else None}
     ln = e.get("last_nav")
     if not ln or nav_day > D(ln["date"]):
         e["prev_nav"] = ln
     prev = e.get("prev_nav")
     e["last_nav"] = {"date": str(nav_day), "nav": rnd(nav)}
     pnl_day = nav - prev["nav"] if prev else nav - init
+    icum = float(e.get("interest_cum_usd") or 0.0)
+    st["interest_cum_usd"] = rnd(icum)
+    st["nav_ex_interes_usd"] = rnd(nav - icum)
+    st["pnl_total_ex_interes_pct"] = rnd((nav - icum) / init * 100 - 100, 2)
     out["nav"] = {"date": str(nav_day), "nav_usd": rnd(nav), "cash_usd": rnd(st["cash_usd"]), "pnl_day_usd": rnd(pnl_day),
                   "pnl_day_pct": rnd(pnl_day / (nav - pnl_day) * 100, 3) if nav - pnl_day else None,
-                  "pnl_cum_pct": st["pnl_total_pct"], "peak_nav": st["peak_nav"], "dd_pct": st["dd_pct"],
+                  "pnl_cum_pct": st["pnl_total_pct"], "interest_cum_usd": rnd(icum), "nav_ex_interes_usd": rnd(nav - icum),
+                  "pnl_cum_ex_interes_pct": st["pnl_total_ex_interes_pct"], "peak_nav": st["peak_nav"], "dd_pct": st["dd_pct"],
                   "gross_pct": st["gross_pct"], "net_pct": st["net_pct"], "open_risk_pct": st["open_risk_pct"],
                   "by_sleeve": {k: v["pct"] for k, v in sl.items()}, "bench": bench, "regime": st.get("regime"),
                   "engine_version": ENGINE_VERSION}
@@ -1287,15 +1320,30 @@ def cmd_carry(a):
     be = (1 + tem) / (1 + cer_real) - 1 if cer_real is not None else None
     cer_nominal = (1 + cer_real) * (1 + infl) - 1 if (cer_real is not None and infl is not None) else None
     spread_cer = cer_nominal - dev if cer_nominal is not None else None
+    v4 = str(i.get("rule_version") or "") == "carry_v4"
+    band = cfg.get("choice_band_monthly", 0.0005)
+    prev = i.get("prev_choice") if i.get("prev_choice") in ("fija", "cer") else None
     choice, tk, spread = "fija", i["ticker"], spread_fija
-    if be is not None and infl is not None and cer_tk and infl > be - margin:
-        choice, tk, spread = "cer", cer_tk, spread_cer  # la inflación esperada se come el premio de la tasa fija: CER protege
+    choice_reason = None
+    if be is not None and infl is not None and cer_tk:
+        thr = be - margin
+        if v4 and prev:  # carry_v4: banda de indiferencia alrededor del umbral; se cambia sólo si la diferencia la supera
+            to_cer = infl > thr + band if prev == "fija" else not (infl < thr - band)
+            choice_reason = "previa %s; umbral %.5f ± banda %.5f; inflación esperada %.5f" % (prev, thr, band, infl)
+        else:
+            to_cer = infl > thr
+        if to_cer:
+            choice, tk, spread = "cer", cer_tk, spread_cer  # la inflación esperada se come el premio de la tasa fija: CER protege
+    if v4 and not prev:
+        warn.append("carry_v4 sin prev_choice: elección sin banda (primera corrida o sin historia)")
     if infl is None:
         warn.append("sin inflación esperada: no se evalúa la tasa real ni la elección fija/CER")
     elif cer_real is None or not cer_tk:
         warn.append("sin bono CER comparable: se evalúa sólo la tasa fija")
     real_ok = True if real is None else real >= min_real
     v3 = i.get("exp_deval_ref") not in (None, "")
+    if v4 and not v3:
+        raise SystemExit("carry_v4 necesita los insumos de carry_v3 (exp_deval_ref, exp_deval_market, rt_cost_pct, months_to_maturity, fx_chg_20d)")
     if v3:
         # carry_v3: devaluación de referencia independiente del mercado (inflación esperada local - EE.UU.),
         # la implícita del mercado como control, mínimo = costo ida y vuelta por mes + premio, y freno por suba reciente del dólar
@@ -1304,11 +1352,22 @@ def cmd_carry(a):
         if mkt in (None, ""):
             warn.append("sin exp_deval_market: el control (b) usa %s" % ("exp_deval_monthly" if i.get("exp_deval_monthly") not in (None, "") else "la devaluación de referencia"))
         mkt = float(mkt) if mkt not in (None, "") else dev
-        exp_ret = (1 + tem) if choice == "fija" else (1 + (cer_nominal if cer_nominal is not None else tem))
-        spread = exp_ret - 1 - ref
-        spread_mkt = exp_ret - 1 - mkt
         months = max(float(i.get("months_to_maturity") or 4), 0.5)
-        hurdle = float(i.get("rt_cost_pct") or 0) / 100 / months + cfg.get("premium_monthly", 0.0025)
+        ramas = {"fija": {"exp_ret": 1 + tem, "hurdle": float(i.get("rt_cost_pct") or 0) / 100 / months + cfg.get("premium_monthly", 0.0025)}}
+        if cer_nominal is not None:
+            if v4:  # carry_v4: la rama CER con su propio costo ida y vuelta y su plazo
+                if i.get("cer_rt_cost_pct") in (None, ""):
+                    warn.append("carry_v4 sin cer_rt_cost_pct: la rama CER usa el costo de la letra")
+                c_cost = float(i.get("cer_rt_cost_pct") if i.get("cer_rt_cost_pct") not in (None, "") else (i.get("rt_cost_pct") or 0))
+                c_months = max(float(i.get("cer_months_to_maturity") or months), 0.5)
+                ramas["cer"] = {"exp_ret": 1 + cer_nominal, "hurdle": c_cost / 100 / c_months + cfg.get("premium_monthly", 0.0025)}
+            else:
+                ramas["cer"] = {"exp_ret": 1 + cer_nominal, "hurdle": ramas["fija"]["hurdle"]}
+        for r_ in ramas.values():
+            r_["spread_ref"] = r_["exp_ret"] - 1 - ref
+            r_["spread_market"] = r_["exp_ret"] - 1 - mkt
+        sel = ramas.get(choice) or ramas["fija"]
+        spread, spread_mkt, hurdle = sel["spread_ref"], sel["spread_market"], sel["hurdle"]
         fx20 = i.get("fx_chg_20d")
         fx_ok = True if fx20 in (None, "") else float(fx20) <= cfg.get("max_fx_chg_20d", 0.03)
         if fx20 in (None, ""):
@@ -1322,7 +1381,17 @@ def cmd_carry(a):
     meta = {i["ticker"]: {"asset_class": cfg["asset_class"], "ccy": "ARS", "multiplier": float(i.get("multiplier", 0.01))}}
     if cer_tk:
         meta[cer_tk] = {"asset_class": cfg.get("cer_asset_class", "bond"), "ccy": "ARS", "multiplier": float(i.get("cer_multiplier", 0.01))}
-    if v3:
+    if v4:
+        rule = ("carry_v4: carry_v3 con (1) el resultado de las dos ramas, fija y CER, (2) la rama CER con su propio costo ida y vuelta "
+                "(cer_rt_cost_pct) y plazo, y (3) banda de indiferencia de %.2f%% mensual alrededor del umbral fija/CER (inflación esperada contra "
+                "breakeven menos %.2f%%): se cambia de rama sólo si la diferencia supera la banda respecto de la elección previa (prev_choice)"
+                % (band * 100, margin * 100))
+        extra = {"spread_ref": rnd(spread, 5), "spread_market": rnd(spread_mkt, 5), "hurdle_monthly": rnd(hurdle, 5), "fx_ok": fx_ok,
+                 "exp_deval_ref": float(i["exp_deval_ref"]), "exp_deval_market": mkt, "prev_choice": prev, "choice_band_monthly": band,
+                 "choice_reason": choice_reason,
+                 "ramas": {k: {"spread_ref": rnd(v["spread_ref"], 5), "spread_market": rnd(v["spread_market"], 5), "hurdle_monthly": rnd(v["hurdle"], 5),
+                               "pasa": v["spread_ref"] >= v["hurdle"] and v["spread_market"] >= 0} for k, v in ramas.items()}}
+    elif v3:
         rule = ("carry_v3: en pesos si (a) rendimiento esperado - devaluación de referencia (inflación esperada local - EE.UU.) >= costo ida y vuelta por mes + %.2f%%, "
                 "(b) no rinde menos que la devaluación implícita del mercado, (c) tasa real ex-ante >= %.2f%% mensual, (d) el A3500 no subió más de %.1f%% en 20 ruedas "
                 "y (e) el riesgo país no sube > %s pb en 4 semanas; fija salvo que la inflación esperada supere la breakeven fija/CER menos %.2f%%, en cuyo caso CER"
@@ -1334,7 +1403,7 @@ def cmd_carry(a):
                 "y el riesgo país no sube > %s pb en 4 semanas; fija salvo que la inflación esperada supere la breakeven fija/CER menos %.2f%%, en cuyo caso CER"
                 % (cfg["min_spread_monthly"] * 100, min_real * 100, cfg["max_rp_change_bp"], margin * 100))
         extra = {}
-    jdump({"engine_version": ENGINE_VERSION, "rule_version": "carry_v3" if v3 else "carry_v2", "rule": rule, **extra,
+    jdump({"engine_version": ENGINE_VERSION, "rule_version": "carry_v4" if v4 else "carry_v3" if v3 else "carry_v2", "rule": rule, **extra,
            "spread_monthly": rnd(spread, 5), "spread_usd_fija": rnd(spread_fija, 5), "spread_usd_cer": rnd(spread_cer, 5),
            "real_rate_monthly": rnd(real, 5), "real_ok": real_ok, "breakeven_infl_monthly": rnd(be, 5), "exp_infl_monthly": infl,
            "choice": choice, "rp_ok": rp_ok, "on": on, "weights": w, "cash_weight": 0.0 if on else 1.0, "meta": meta, "warnings": warn}, a.out)

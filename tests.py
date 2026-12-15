@@ -405,3 +405,56 @@ ckT = {r["name"]: r for r in run("check", "--state", w("sT.json", stT), "--param
 assert ckT["emisor:SPY"]["limit"] == 35.0 and ckT["riesgo_argentina_pct"]["value"] == 0, ckT
 print("T ok: carry_v3 sin exp_deval_monthly (misma señal), límite de ETF amplio en check")
 print("TODOS LOS TESTS OK (incl. P, Q, R, S y T)")
+
+
+# U-W: motor 1.6 (cripto desde el día UTC siguiente, carry_v4, NAV sin interés y SPY desde la primera apertura)
+stU = copy.deepcopy(oA["state"])
+ordU = {"idea_id": "U-BTC", "instrument": "BTC", "venue": "Binance", "asset_class": "crypto", "ccy": "USD", "direction": "long", "side": "BUY", "qty": 0.01,
+        "multiplier": 1, "lot": 0.0001, "type": "LMT", "price": 90000.0, "valid_from": "2026-12-14", "valid_until": "2026-12-17", "stop": 85000.0,
+        "targets": [100000.0], "strategy_tag": "crypto_trend", "horizon_until": "2027-02-01"}
+stU["positions"], stU["pending_orders"] = [], [ordU]
+barsU = [{"date": "2026-12-14", "o": 92000, "h": 93000, "l": 89000, "c": 92500}, {"date": "2026-12-15", "o": 92500, "h": 94000, "l": 91000, "c": 93000}]
+oU = run("step", "--state", w("sU.json", stU), "--prices", w("pU.json", {"asof": "2026-12-16", "mep": {"value": 1450.0}, "items": {"BTC": {"ccy": "USD", "source": "t", "closes": barsU}}}),
+         "--params", P, "--asof", "2026-12-16")
+assert not oU["ledger"] and len(oU["state"]["pending_orders"]) == 1, oU["ledger"]  # el mínimo del día de la decisión no cuenta
+barsU2 = barsU + [{"date": "2026-12-16", "o": 91000, "h": 91500, "l": 89500, "c": 90500}]
+oU2 = run("step", "--state", w("sU2.json", oU["state"]), "--prices", w("pU2.json", {"asof": "2026-12-17", "mep": {"value": 1450.0}, "items": {"BTC": {"ccy": "USD", "source": "t", "closes": barsU2}}}),
+          "--params", P, "--asof", "2026-12-17")
+assert [(l["reason"], l["date"], l["px"]) for l in oU2["ledger"]] == [("entry", "2026-12-16", 90000.0)], oU2["ledger"]
+stU3 = copy.deepcopy(oA["state"])
+stU3["positions"], stU3["pending_orders"] = [], [dict(ordU, type="MKT", price=None)]
+oU3 = run("step", "--state", w("sU3.json", stU3), "--prices", w("pU3.json", {"asof": "2026-12-16", "mep": {"value": 1450.0}, "items": {"BTC": {"ccy": "USD", "source": "t", "closes": barsU}}}),
+          "--params", P, "--asof", "2026-12-16")
+assert [(l["date"], round(l["px"], 2)) for l in oU3["ledger"]] == [("2026-12-15", round(92500 * 1.0005, 2))], oU3["ledger"]  # MKT a la apertura del día siguiente
+print("U ok: cripto válida desde el día UTC siguiente (LMT sin fill el día de la decisión; MKT a la apertura del 15)")
+
+# V: carry_v4
+v4b = dict(v3b, rule_version="carry_v4", fx_chg_20d=0.01, exp_deval_ref=0.012, cer_ticker="TZXA7", cer_real_monthly=0.004, cer_rt_cost_pct=2.4)
+v4_thr = (1.0223 / 1.004 - 1) - 0.001  # breakeven fija/CER menos el margen
+va = run("carry", "--inputs", w("va.json", dict(v4b, exp_infl_monthly=v4_thr + 0.0003, prev_choice="fija")), "--params", P)
+assert va["rule_version"] == "carry_v4" and va["choice"] == "fija" and set(va["ramas"]) == {"fija", "cer"}, va  # dentro de la banda: sigue en fija
+vb = run("carry", "--inputs", w("vb.json", dict(v4b, exp_infl_monthly=v4_thr + 0.0003)), "--params", P)
+assert vb["choice"] == "cer", vb  # sin previa: regla de carry_v3
+vc = run("carry", "--inputs", w("vc.json", dict(v4b, exp_infl_monthly=v4_thr + 0.0007, prev_choice="fija")), "--params", P)
+assert vc["choice"] == "cer" and abs(vc["ramas"]["cer"]["hurdle_monthly"] - (0.024 / 4.7 + 0.0025)) < 1e-5 and vc["hurdle_monthly"] == vc["ramas"]["cer"]["hurdle_monthly"], vc
+v3c = run("carry", "--inputs", w("v3c.json", {k: v for k, v in dict(v4b, exp_infl_monthly=v4_thr + 0.0007).items() if k not in ("rule_version",)}), "--params", P)
+assert v3c["rule_version"] == "carry_v3" and abs(v3c["hurdle_monthly"] - (0.019 / 4.7 + 0.0025)) < 1e-5, v3c  # carry_v3 intacta
+print("V ok: carry_v4 con banda (%.4f), ramas y costo propio del CER; carry_v3 sin cambios" % va["choice_band_monthly"])
+
+# W: NAV sin interés, 60/40 sin interés y SPY desde la primera apertura
+stW = copy.deepcopy(oA["state"])
+stW["positions"], stW["pending_orders"] = [], []
+pxW = {"asof": "2026-12-09", "mep": {"value": 1450.0}, "items": {"SPY": {"ccy": "USD", "closes": [{"date": "2026-12-08", "c": 735.0}], "source": "t"}}}
+oW = run("step", "--state", w("sW.json", stW), "--prices", w("pW.json", pxW), "--params", P, "--asof", "2026-12-09")
+nW = oW["nav"]
+exp_int = 10000 * 0.03 * 4 / 365
+assert close(nW["interest_cum_usd"], round(exp_int, 2), 1e-3) and close(nW["nav_ex_interes_usd"], 10000.0, 1e-6), nW
+assert close(nW["bench"]["b6040_ex_interes_cum_pct"], round(0.6 * (735 / 728.08 - 1) * 100, 3), 1e-3) and close(nW["bench"]["spy_desde_primera_apertura_pct"], round((735 / 724.86 - 1) * 100, 3), 1e-3), nW["bench"]
+stW2 = copy.deepcopy(stW)
+stW2["engine"].pop("interest_cum_usd", None)
+stW2["engine"]["bench"].pop("b6040x", None)
+oW2 = run("step", "--state", w("sW2.json", stW2), "--prices", w("pW.json", pxW), "--params", P, "--asof", "2026-12-09")
+assert any("semilla" in x for x in oW2["audit"]), oW2["audit"]  # estado viejo: arranca de la semilla de params
+print("W ok: NAV sin interés %.2f (interés %.2f), 60/40 sin interés %s%%, SPY desde la apertura del 7-dic %s%%" % (
+    nW["nav_ex_interes_usd"], nW["interest_cum_usd"], nW["bench"]["b6040_ex_interes_cum_pct"], nW["bench"]["spy_desde_primera_apertura_pct"]))
+print("TODOS LOS TESTS OK (incl. U, V y W)")
