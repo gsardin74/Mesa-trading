@@ -155,7 +155,8 @@
   "DTWEXBGS",
   "SOFR",
   "DCOILWTICO",
-  "THREEFYTP10"
+  "THREEFYTP10",
+  "DCOILBRENTEU"
  ],
  "crypto": {
   "BTC": "XBTUSD",
@@ -217,6 +218,12 @@
     [
      "2024-02-26",
      3
+    ]
+   ],
+   "NFLX": [
+    [
+     "2025-11-17",
+     10
     ]
    ]
   }

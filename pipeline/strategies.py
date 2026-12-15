@@ -6,7 +6,7 @@ rueda siguiente (o al cierre si no hay OHLC), costos del venue tomados de params
 cash remunerado a cash_rate_usd. El mismo código produce el backtest y el registro forward (desde forward_start),
 así que lo que se ve en vivo es exactamente la regla pre-registrada.
 """
-import argparse, csv, datetime as dt, importlib.util, json, math, os
+import argparse, bisect, csv, datetime as dt, hashlib, importlib.util, json, math, os
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--data", required=True)
@@ -22,7 +22,18 @@ P = E.Params(json.load(open(A.params)))
 CFG = json.load(open(A.config))
 FWD = CFG["forward_start"]
 INIT = float(CFG["initial_capital"])
-CASH_RATE = P.d.get("cash_rate_usd", 0.03)
+CASH_RATE = P.d.get("cash_rate_usd", 0.03)  # forward: la tasa registrada (no se reescribe el registro forward)
+TRIALS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "research", "trials.json")
+
+
+def _sha(path):
+    try:
+        return hashlib.sha256(open(path, "rb").read()).hexdigest()[:12]
+    except OSError:
+        return None
+
+
+CODE_SHA = {"strategies_py": _sha(os.path.abspath(__file__)), "strategies_json": _sha(A.config), "params": _sha(A.params)}
 
 
 def rcsv(rel):
@@ -57,6 +68,17 @@ def despike(s):
 
 
 MEP = {k: v["c"] for k, v in despike({r["date"]: {"c": float(r["mep"])} for r in rcsv("hist/mep.csv") if r.get("mep")}).items()}
+
+
+# cash de los backtests (BO_20261208_2, aprobada el 13-dic; spread 0 decidido el 15-dic): tasa de letras del Tesoro a 3 meses
+# (FRED DGS3MO) del día anterior, sin spread. Antes del primer dato de la serie, cash_rate_usd.
+_CS = sorted((r["date"], float(r["v"]) / 100) for r in rcsv("hist/fred/DGS3MO.csv") if r.get("v") not in (None, "", "."))
+_CS_D = [d for d, _ in _CS]
+
+
+def cash_rate_bt(day):
+    i = bisect.bisect_right(_CS_D, day) - 1
+    return _CS[i][1] if i >= 0 else CASH_RATE
 
 
 def mep_on(day, _cache={}):
@@ -98,9 +120,13 @@ def rsi(vals, n=2):
 def is_period_end(cal, i, freq):
     if freq == "daily":
         return True
-    if i + 1 >= len(cal):
-        return True  # último dato disponible: puede ser fin de período
-    a, b = dt.date.fromisoformat(cal[i]), dt.date.fromisoformat(cal[i + 1])
+    a = dt.date.fromisoformat(cal[i])
+    if i + 1 >= len(cal):  # último dato: es fin de período sólo si la próxima rueda hábil cae en otro período (EXT_20261213_3)
+        b = a + dt.timedelta(days=1)
+        while b.weekday() >= 5:
+            b += dt.timedelta(days=1)
+    else:
+        b = dt.date.fromisoformat(cal[i + 1])
     if freq == "weekly":
         return a.isocalendar()[:2] != b.isocalendar()[:2]
     if freq == "monthly":
@@ -109,8 +135,11 @@ def is_period_end(cal, i, freq):
 
 
 # ---------------- reglas ----------------
+TREND_V1 = {"target_vol": 0.12, "max_mult": 1.5}  # regla registrada de trend_multi_v1: 1/7 × min(1,5; 12% / vol de 26 semanas)
+
+
 def w_trend(st, day):
-    cfg = P.d["shadow"]["trend"]
+    cfg = TREND_V1 if (st.get("cfg") or {}).get("id") == "trend_multi_v1" else P.d["shadow"]["trend"]
     w = {}
     for sym in st["assets"]:
         rows = [{"date": d, "c": b["c"], "h": b["h"], "l": b["l"]} for d, b in sorted(st["px"][sym].items()) if d <= day]
@@ -244,7 +273,8 @@ def cost_frac(sid, sym):
 
 
 # ---------------- simulador ----------------
-def simulate(sid, st, cal, start=None, diag=None):
+def simulate(sid, st, cal, start=None, diag=None, rf_out=None):
+    """rf_out (lista): recibe (fecha, rendimiento del cash de ese período) para medir el Sharpe sobre el cash usado."""
     fn = RULES[sid][0]
     st = dict(st)
     st["hold"] = {}
@@ -267,8 +297,13 @@ def simulate(sid, st, cal, start=None, diag=None):
             b = st["px"][s].get(day)
             if b:
                 last_px[s] = b["c"]
+        rate = CASH_RATE if start else cash_rate_bt(prev_day)
+        frac = rate * (dt.date.fromisoformat(day) - dt.date.fromisoformat(prev_day)).days / 365.0 if prev_day else 0.0
         if prev_day and cash > 0:
-            cash += cash * CASH_RATE * (dt.date.fromisoformat(day) - dt.date.fromisoformat(prev_day)).days / 365.0
+            cash += cash * frac
+            st["diag"]["interest_usd"] = st["diag"].get("interest_usd", 0.0) + cash * frac / (1 + frac)
+        if rf_out is not None:
+            rf_out.append((day, frac))
         prev_day = day
         if pending is not None:  # ejecutar en la apertura
             opx = {}
@@ -300,7 +335,8 @@ def simulate(sid, st, cal, start=None, diag=None):
     return nav_hist, trades, qty, pending
 
 
-def metrics(nav_hist, trades):
+def metrics(nav_hist, trades, rf=None):
+    """rf: {fecha: rendimiento del cash en ese período}; sin rf, el Sharpe descuenta cash_rate_usd (como hasta el 15-dic)."""
     if len(nav_hist) < 3:
         return {"n_days": len(nav_hist)}
     v = [x[1] for x in nav_hist]
@@ -309,6 +345,16 @@ def metrics(nav_hist, trades):
     mu = sum(r) / len(r)
     sd = math.sqrt(sum((x - mu) ** 2 for x in r) / (len(r) - 1)) if len(r) > 1 else 0
     per = len(r) / yrs
+    if rf is not None:
+        ex = [r[i - 1] - rf.get(nav_hist[i][0], 0.0) for i in range(1, len(v))]
+        rf_ann = sum(rf.get(nav_hist[i][0], 0.0) for i in range(1, len(v))) / yrs
+    else:
+        ex = [x - CASH_RATE / per for x in r]
+        rf_ann = CASH_RATE
+    me = sum(ex) / len(ex)
+    se = math.sqrt(sum((x - me) ** 2 for x in ex) / (len(ex) - 1)) if len(ex) > 1 else 0
+    sk = (sum((x - me) ** 3 for x in ex) / len(ex)) / se ** 3 if se else None
+    ku = (sum((x - me) ** 4 for x in ex) / len(ex)) / se ** 4 if se else None
     peak, mdd = v[0], 0.0
     for x in v:
         peak = max(peak, x)
@@ -316,7 +362,10 @@ def metrics(nav_hist, trades):
     cagr = (v[-1] / v[0]) ** (1 / yrs) - 1 if yrs >= 0.25 else None
     return {"from": nav_hist[0][0], "to": nav_hist[-1][0], "years": round(yrs, 2), "total_pct": round((v[-1] / v[0] - 1) * 100, 2),
             "cagr_pct": round(cagr * 100, 2) if cagr is not None else None, "vol_pct": round(sd * math.sqrt(per) * 100, 2),
-            "sharpe": round((mu * per - CASH_RATE) / (sd * math.sqrt(per)), 2) if sd > 0 and yrs >= 0.25 else None,
+            "sharpe": round(me / se * math.sqrt(per), 2) if se > 0 and yrs >= 0.25 else None,
+            "cash_ann_pct": round(rf_ann * 100, 2), "n_obs": len(ex), "per_year": round(per, 1),
+            "sr_period": round(me / se, 5) if se > 0 else None, "skew": round(sk, 3) if sk is not None else None,
+            "kurt": round(ku, 3) if ku is not None else None,
             "maxdd_pct": round(mdd * 100, 2), "trades": len(trades), "trades_per_year": round(len(trades) / yrs, 1) if yrs >= 0.25 else None,
             "costs_usd": round(sum(t["cost_usd"] for t in trades), 2)}
 
@@ -333,10 +382,88 @@ def weekly(nav_hist):
     return out
 
 
+def bench_curve(hist, kind, st, bench):
+    """Referencia en el mismo período, con base en el primer punto de hist: SPY para las reglas de EE.UU.; para cripto y el
+    panel argentino, comprar y mantener equiponderado de sus activos desde esa fecha (BO_20261208_1)."""
+    if not hist:
+        return []
+    if kind == "us":
+        if not bench:
+            return []
+        b0 = next((bench[d]["c"] for d, _ in hist if d in bench), None)
+        return [(d, round((bench[d]["c"] / b0 - 1) * 100, 3)) for d, _ in hist if d in bench and b0]
+    base = hist[0][0]
+    ser = {s_: sorted((d, b["c"]) for d, b in st["px"][s_].items()) for s_ in st["assets"]}
+    def px_on(s_, d):
+        xs = ser[s_]
+        k = bisect.bisect_right(xs, (d, float("inf"))) - 1
+        return xs[k][1] if k >= 0 else None
+    p0 = {s_: px_on(s_, base) for s_ in st["assets"]}
+    p0 = {s_: v for s_, v in p0.items() if v}
+    if not p0:
+        return []
+    return [(d, round((sum(px_on(s_, d) / v for s_, v in p0.items()) / len(p0) - 1) * 100, 3)) for d, _ in hist]
+
+
+def dsr(sr_ann, per_year, T, skew, kurt, trials_sr):
+    """Deflated Sharpe (Bailey y López de Prado, 2014) con el método fijado en research/trials.json."""
+    from statistics import NormalDist
+    nd = NormalDist()
+    n = len(trials_sr)
+    if n < 2 or T is None or T < 3 or sr_ann is None or skew is None or kurt is None:
+        return None
+    m = sum(trials_sr) / n
+    v = sum((x - m) ** 2 for x in trials_sr) / (n - 1)
+    g = 0.5772156649
+    sr0_ann = math.sqrt(v) * ((1 - g) * nd.inv_cdf(1 - 1 / n) + g * nd.inv_cdf(1 - 1 / (n * math.e)))
+    sr, sr0 = sr_ann / math.sqrt(per_year), sr0_ann / math.sqrt(per_year)
+    den = 1 - skew * sr + (kurt - 1) / 4 * sr * sr
+    if den <= 0:
+        return None
+    return {"dsr": round(nd.cdf((sr - sr0) * math.sqrt(T - 1) / math.sqrt(den)), 3), "sr_ann": sr_ann, "sr0_ann": round(sr0_ann, 3),
+            "v_sr_ann": round(v, 4), "n_trials": n, "T": T, "skew": skew, "kurt": kurt}
+
+
+def forward_log(sid, rec, fw, st, last_day):
+    """Registro forward inmutable (EXT_20261213_3): una línea por fecha en strategies/forward_log/<id>.jsonl que nunca se
+    reescribe, con el código y los cierres usados; cada completa re-simula y compara con lo registrado."""
+    d = os.path.join(A.data, "strategies", "forward_log")
+    os.makedirs(d, exist_ok=True)
+    p = os.path.join(d, sid + ".jsonl")
+    try:
+        old = [json.loads(x) for x in open(p) if x.strip()]
+    except FileNotFoundError:
+        old = []
+    closes = [(s_, d_, round(b["c"], 6)) for s_ in st["assets"] for d_, b in sorted(st["px"][s_].items()) if d_ <= last_day][-300 * len(st["assets"]):]
+    entry = {"date": last_day, "logged_at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+             "nav": round(fw[-1][1], 2) if fw else None, "positions": rec["positions_now"], "target_next": rec["target_next"],
+             "signal": rec["signal_now"], "n_trades": len(rec.get("_fw_trades_all") or []), "code": CODE_SHA,
+             "closes_sha": hashlib.sha256(json.dumps(closes).encode()).hexdigest()[:12]}
+    resim = {dd: round(v, 2) for dd, v in fw}
+    mism = [{"date": e["date"], "registrado": e["nav"], "re_simulado": resim.get(e["date"])} for e in old
+            if e.get("nav") is not None and e["date"] in resim and abs(resim[e["date"]] - e["nav"]) > 0.01]
+    try:  # una barra provisoria de EE.UU. (apertura = cierre anterior) no se registra: se registra con la oficial
+        pv = (json.load(open(os.path.join(A.data, "manifest.json"))) or {}).get("us_provisional_bars") or {}
+    except (OSError, ValueError):
+        pv = {}
+    provisional = pv.get("date") == last_day and any(s_ in (pv.get("symbols") or []) for s_ in st["assets"])
+    if fw and last_day >= rec["forward_start"] and not provisional and not any(e["date"] == last_day for e in old):
+        with open(p, "a") as f:
+            f.write(json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n")
+        old.append(entry)
+    return {"ok": not mism, "registros": len(old), "desde": old[0]["date"] if old else None, "diferencias": mism[:10],
+            "pendiente_por_provisoria": provisional,
+            "nota": "re-simulado contra registrado (NAV, tolerancia USD 0,01); el registro no se reescribe; un día con barra provisoria se registra con la oficial"}
+
+
 def main():
     bench = load_asset("SPY", "us")
     os.makedirs(os.path.join(A.data, "strategies"), exist_ok=True)
-    index = []
+    try:
+        TR = json.load(open(TRIALS))
+    except (OSError, ValueError):
+        TR = {"trials": [], "metodo": None}
+    index, recs = [], {}
     for cfg in CFG["strategies"]:
         sid = cfg["id"]
         fn, overrides, kind = RULES[sid]
@@ -350,45 +477,72 @@ def main():
         cal = sorted(cal_src)
         st = {"assets": assets, "px": px, "freq": cfg["freq"], "bench": bench, "cfg": cfg}
         fwd = cfg.get("forward_start", FWD)  # una regla registrada después del 2026-12-07 corre forward desde su publicación
-        bt_diag, fw_diag, now_diag = {}, {}, {}
-        bt, bt_trades, _, _ = simulate(sid, st, cal, diag=bt_diag)
+        bt_diag, fw_diag, now_diag, bt_rf = {}, {}, {}, []
+        bt, bt_trades, _, _ = simulate(sid, st, cal, diag=bt_diag, rf_out=bt_rf)
         fw, fw_trades, fw_qty, fw_pending = simulate(sid, st, cal, start=fwd, diag=fw_diag)
-        # benchmark SPY en el mismo período
-        def bench_curve(hist):
-            if not hist or not bench:
-                return []
-            b0 = next((bench[d]["c"] for d, _ in hist if d in bench), None)
-            return [(d, round((bench[d]["c"] / b0 - 1) * 100, 3)) for d, _ in hist if d in bench and b0]
+        # base única (CIOW_20261212_1): las curvas forward arrancan en 0 en el último cierre antes del forward_start
+        prev = [d for d in cal if d < fwd]
+        fw_b = ([(prev[-1], INIT)] if prev else []) + fw
         last_day = cal[-1]
-        now_w = fn(dict(st, hold={}, diag=now_diag), last_day) if sid != "rsi2_us_v1" else None
+        if sid == "rsi2_us_v1":  # regla con estado: la señal del último cierre es la que se ejecuta en la apertura siguiente
+            now_w = fw_pending if fw_pending is not None else {}
+        else:
+            now_w = fn(dict(st, hold={}, diag=now_diag), last_day)
         rec = {"id": sid, "name": cfg["name"], "status": cfg.get("status", "activa"), "status_note": cfg.get("status_note"), "family": cfg["family"], "freq": cfg["freq"], "venue": cfg["venue"], "rule": cfg["rule"],
-               "assets": assets, "missing": missing, "asof": last_day, "forward_start": fwd,
-               "backtest": metrics(bt, bt_trades),
+               "assets": assets, "missing": missing, "asof": last_day, "forward_start": fwd, "forward_base": fw_b[0][0] if fw_b else None,
+               "backtest": metrics(bt, bt_trades, dict(bt_rf)) | {"cash": "letras a 3 meses (FRED DGS3MO) sin spread; antes del primer dato, %.1f%%" % (CASH_RATE * 100),
+                                                                "interest_usd": round(bt_diag.get("interest_usd", 0.0), 2)},
                "backtest_curve": [(d, round((v / INIT - 1) * 100, 2)) for d, v in weekly(bt)],
-               "backtest_bench": [(d, v) for d, v in bench_curve(weekly(bt))] if kind != "ar_usd" else [],
-               "forward": metrics(fw, fw_trades) if fw else {"n_days": 0},
-               "forward_curve": [(d, round((v / INIT - 1) * 100, 3)) for d, v in fw],
-               "forward_bench": bench_curve(fw),
+               "backtest_bench": bench_curve(weekly(bt), kind, st, bench),
+               "backtest_bench_name": "SPY" if kind == "us" else "comprar y mantener equiponderado de %s" % ", ".join(assets[:4] + (["…"] if len(assets) > 4 else [])),
+               "forward": (metrics(fw_b, fw_trades) | {"interest_usd": round(fw_diag.get("interest_usd", 0.0), 2),
+                                                       "total_ex_interes_pct": round((fw_b[-1][1] - fw_diag.get("interest_usd", 0.0)) / INIT * 100 - 100, 3)})
+                          if len(fw_b) > 1 else {"n_days": 0},
+               "forward_curve": [(d, round((v / INIT - 1) * 100, 3)) for d, v in fw_b],
+               "forward_bench": bench_curve(fw_b, kind, st, bench),
                "forward_trades": fw_trades[-40:],
                "positions_now": {s: round(q, 6) for s, q in fw_qty.items()},
                "target_next": {k: round(v, 4) for k, v in (fw_pending or {}).items()} if fw_pending is not None else None,
-               "signal_now": {k: round(v, 4) for k, v in (now_w or {}).items()} if now_w is not None else None,
-               "engine_version": E.ENGINE_VERSION, "params_version": P.d.get("version")}
-        if bt_diag or now_diag:  # lrs_v2: tope de VaR (días con señal y con tope en backtest y forward; cálculo del último cierre)
+               "signal_now": {k: round(v, 4) for k, v in (now_w or {}).items()},
+               "engine_version": E.ENGINE_VERSION, "params_version": P.d.get("version"), "code": CODE_SHA}
+        if bt_diag.get("signal_days") is not None or now_diag:  # lrs_v2: tope de VaR
             rec["var_cap"] = {"params": cfg.get("params"), "now": now_diag.get("last"),
                               "backtest": {"dias_con_senal": bt_diag.get("signal_days", 0), "dias_con_tope": bt_diag.get("capped_days", 0)},
                               "forward": {"dias_con_senal": fw_diag.get("signal_days", 0), "dias_con_tope": fw_diag.get("capped_days", 0)}}
+        rec["_fw_trades_all"] = fw_trades
+        rec["forward_check"] = forward_log(sid, rec, fw, st, last_day)
+        rec.pop("_fw_trades_all")
+        recs[sid] = (rec, kind)
+    # Deflated Sharpe (CIOW_20261212_2): todas las pruebas de research/trials.json; las registradas con su backtest vigente
+    srs = []
+    for t in TR.get("trials", []):
+        if t.get("tipo") == "registrada":
+            r_ = recs.get(t["id"], (None,))[0]
+            if r_ and r_["backtest"].get("sharpe") is not None:
+                srs.append(r_["backtest"]["sharpe"])
+        elif t.get("sharpe_anual") is not None:
+            srs.append(t["sharpe_anual"])
+    for sid, (rec, kind) in recs.items():
+        b = rec["backtest"]
+        rec["dsr_backtest"] = dsr(b.get("sharpe"), b.get("per_year") or 252, b.get("n_obs"), b.get("skew"), b.get("kurt"), srs)
+        f_ = rec["forward"]
+        rec["dsr_forward"] = dsr(f_.get("sharpe"), f_.get("per_year") or 252, f_.get("n_obs"), f_.get("skew"), f_.get("kurt"), srs) if (f_.get("n_obs") or 0) >= 126 else None
         with open(os.path.join(A.data, "strategies", sid + ".json"), "w") as f:
             json.dump(rec, f, ensure_ascii=False, separators=(",", ":"))
-        index.append({k: rec[k] for k in ("id", "name", "status", "status_note", "family", "freq", "venue", "rule", "asof", "forward_start", "backtest", "forward",
-                                          "positions_now", "signal_now", "missing")} | ({"var_cap": rec["var_cap"]} if "var_cap" in rec else {}) |
+        index.append({k: rec[k] for k in ("id", "name", "status", "status_note", "family", "freq", "venue", "rule", "asof", "forward_start", "forward_base",
+                                          "backtest", "forward", "positions_now", "signal_now", "missing", "dsr_backtest", "dsr_forward", "forward_check")} |
+                     ({"var_cap": rec["var_cap"]} if "var_cap" in rec else {}) |
                      {"forward_cum_pct": rec["forward_curve"][-1][1] if rec["forward_curve"] else 0.0,
-                      "bench_cum_pct": rec["forward_bench"][-1][1] if rec["forward_bench"] else 0.0})
+                      "bench_cum_pct": rec["forward_bench"][-1][1] if rec["forward_bench"] else 0.0, "bench_name": rec["backtest_bench_name"]})
         print(sid, "bt", rec["backtest"].get("cagr_pct"), "sharpe", rec["backtest"].get("sharpe"), "dd", rec["backtest"].get("maxdd_pct"),
-              "trades/año", rec["backtest"].get("trades_per_year"), "| fwd días", len(fw), "| faltan", missing)
+              "dsr", (rec["dsr_backtest"] or {}).get("dsr"), "| fwd", rec["forward_curve"][-1] if rec["forward_curve"] else None,
+              "| registro", rec["forward_check"]["registros"], "ok" if rec["forward_check"]["ok"] else "DIFERENCIAS")
+    order = {c["id"]: k for k, c in enumerate(CFG["strategies"])}
+    index.sort(key=lambda x: order.get(x["id"], 99))
     with open(os.path.join(A.data, "strategies", "index.json"), "w") as f:
         json.dump({"generated_at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
-                   "forward_start": FWD, "strategies": index}, f, ensure_ascii=False, separators=(",", ":"))
+                   "forward_start": FWD, "forward_check_ok": all((x.get("forward_check") or {}).get("ok", True) for x in index),
+                   "dsr_method": TR.get("metodo"), "dsr_trials": len(srs), "strategies": index}, f, ensure_ascii=False, separators=(",", ":"))
 
 
 if __name__ == "__main__":

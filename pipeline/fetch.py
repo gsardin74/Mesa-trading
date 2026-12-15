@@ -160,7 +160,8 @@ def flag_jumps(sym, rows, lo=0.25, hi=4.0, ref=None):
                 a, b = ref.get(c[i - 1][0]), ref.get(c[i][0])
                 if a and b and abs((b / a) / x - 1) < 0.3:
                     continue  # el subyacente hizo el mismo movimiento (split del subyacente sin ajustar en ambos)
-            SUSPECT.append({"symbol": sym, "date": c[i][0], "factor": round(1 / x, 3)} | ({"tipo": "cambio de ratio de CEDEAR"} if ref is not None else {}))
+            SUSPECT.append({"symbol": sym, "date": c[i][0], "factor": round(1 / x, 3)} |
+                           ({"tipo": "salto del CEDEAR sin el mismo salto en el subyacente .US (split del subyacente sin ajustar en BYMA o cambio de ratio)"} if ref is not None else {}))
 
 
 # ---------------- BYMA y EE.UU. en vivo (data912) ----------------
@@ -320,9 +321,12 @@ def d912_hist(kind, sym):
 
 
 # ---------------- tasas, crédito, volatilidad ----------------
-def fred(sid):
-    cosd = (TODAY - dt.timedelta(days=500)).isoformat()
-    b = get("https://fred.stlouisfed.org/graph/fredgraph.csv?id=%s&cosd=%s" % (sid, cosd), headers=UA_PLAIN, timeout=25, tries=2)
+FRED_START = "1990-01-01"  # historia larga para percentiles de 5 y 10 años y cash histórico de los backtests (RAT_20261215_1)
+
+
+def fred(sid, deep=False):
+    cosd = FRED_START if deep else (TODAY - dt.timedelta(days=500)).isoformat()
+    b = get("https://fred.stlouisfed.org/graph/fredgraph.csv?id=%s&cosd=%s" % (sid, cosd), headers=UA_PLAIN, timeout=60 if deep else 25, tries=2)
     rows = []
     for r in csv.DictReader(io.StringIO(b.decode())):
         v = num(r.get(sid))
@@ -333,11 +337,12 @@ def fred(sid):
     return rows
 
 
-def treasury_curve():
+def treasury_curve(years=None, kind="daily_treasury_yield_curve"):
+    """Curva del Tesoro (nominal o real par: kind daily_treasury_real_yield_curve), por año calendario."""
     rows = []
-    for y in (TODAY.year - 1, TODAY.year):
+    for y in years or (TODAY.year - 1, TODAY.year):
         u = ("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/%d/all?"
-             "type=daily_treasury_yield_curve&field_tdr_date_value=%d&page&_format=csv") % (y, y)
+             "type=%s&field_tdr_date_value=%d&page&_format=csv") % (y, kind, y)
         for r in csv.DictReader(io.StringIO(get(u, headers=UA_BROWSER).decode())):
             d = dt.datetime.strptime(r["Date"], "%m/%d/%Y").date().isoformat()
             rows.append({"date": d, **{k: num(v) for k, v in r.items() if k != "Date"}})
@@ -660,6 +665,21 @@ def build_latest(out, q, extra):
                 put(k, float(last[col]), None, None, "treasury.gov", last["date"], "%")
                 if prev and prev.get(col):
                     L[k]["chg_bp"] = round((float(last[col]) - float(prev[col])) * 100, 1)
+    # tasa real par del Tesoro (misma serie que FRED DFII10, sin el rezago) y breakeven = nominal − real de la misma fecha
+    rc = rcsv(out, "hist/ust_real_curve.csv")
+    c10 = next((k for k in (rc[-1] if rc else {}) if k and k.strip().upper() in ("10 YR", "10 YEAR", "10 YRS")), None)
+    rc10 = [r for r in rc if c10 and r.get(c10) not in (None, "")]
+    if rc10 and rc10[-1]["date"] >= (L.get("REAL10Y") or {}).get("date", ""):
+        a, d = float(rc10[-1][c10]), rc10[-1]["date"]
+        put("REAL10Y", a, None, None, "treasury.gov (real par)", d, "%")
+        if len(rc10) > 1:
+            L["REAL10Y"]["chg_bp"] = round((a - float(rc10[-2][c10])) * 100, 1)
+        nom = {r["date"]: r.get("10 Yr") for r in tc if r.get("10 Yr")}
+        if nom.get(d):
+            put("BE10Y", float(nom[d]) - a, None, None, "calculado: nominal − real par del Tesoro, misma fecha", d, "%")
+            prev = [r for r in rc10 if r["date"] < d and nom.get(r["date"])]
+            if prev:
+                L["BE10Y"]["chg_bp"] = round((float(nom[d]) - a - (float(nom[prev[-1]["date"]]) - float(prev[-1][c10]))) * 100, 1)
     # prima por plazo del 10 años (Kim-Wright, Fed Board vía FRED; sale con ~1 semana de rezago)
     tp = rcsv(out, "hist/fred/THREEFYTP10.csv")
     if tp:
@@ -683,6 +703,41 @@ def build_latest(out, q, extra):
             L["UST10Y_RVOL20"]["rvol60"] = round(rv([x for _, x in d[-60:]]), 1) if len(d) >= 60 else None
             if len(roll) > 1:
                 L["UST10Y_RVOL20"]["chg_bp"] = round(last - roll[-2], 1)
+    # percentiles y rangos de 5 y 10 años (con la historia larga de FRED y del Tesoro)
+    def hist_of(key):
+        if key == "UST10Y":
+            return [(r["date"], float(r["10 Yr"])) for r in tc if r.get("10 Yr")] or [(r["date"], float(r["v"])) for r in rcsv(out, "hist/fred/DGS10.csv")]
+        if key == "REAL10Y":
+            return [(r["date"], float(r["v"])) for r in rcsv(out, "hist/fred/DFII10.csv")]
+        sid = {"BE10Y": "T10YIE", "TERM_PREMIUM_10Y": "THREEFYTP10", "HY_OAS": "BAMLH0A0HYM2", "IG_OAS": "BAMLC0A0CM"}[key]
+        return [(r["date"], float(r["v"]) * (100 if key.endswith("OAS") else 1)) for r in rcsv(out, "hist/fred/%s.csv" % sid)]
+    for key in ("UST10Y", "REAL10Y", "BE10Y", "TERM_PREMIUM_10Y", "HY_OAS", "IG_OAS"):
+        if key not in L:
+            continue
+        hs = hist_of(key)
+        x = L[key]["px"]
+        for yrs_, tag in ((5, "5y"), (10, "10y")):
+            lim_ = (TODAY - dt.timedelta(days=int(365.25 * yrs_))).isoformat()
+            w_ = [v for d_, v in hs if d_ >= lim_]
+            if hs and hs[0][0] <= lim_ and len(w_) > 200:
+                L[key]["pctl_" + tag] = round(100 * sum(1 for v in w_ if v <= x) / len(w_))
+                L[key]["min_" + tag], L[key]["max_" + tag] = round(min(w_), 2), round(max(w_), 2)
+            else:
+                L[key]["pctl_" + tag] = None  # la serie no cubre la ventana (p. ej. ICE BofA en FRED trae ~3 años)
+    # petróleo: proxy diario = último WTI de FRED × variación de USO desde esa fecha (FRED sale con 2 a 3 ruedas de rezago)
+    wti = rcsv(out, "hist/fred/DCOILWTICO.csv")
+    uso = {r["date"]: float(r["c"]) for r in rcsv(out, "hist/us/USO.csv") if r.get("c")}
+    if wti and uso:
+        d0, w0 = wti[-1]["date"], float(wti[-1]["v"])
+        ud = sorted(uso)
+        base = [d_ for d_ in ud if d_ <= d0]
+        if base and ud[-1] > d0:
+            px_ = w0 * uso[ud[-1]] / uso[base[-1]]
+            put("WTI_PROXY", round(px_, 2), round((uso[ud[-1]] / uso[ud[-2]] - 1) * 100, 3) if len(ud) > 1 else None, "USD",
+                "proxy: WTI de FRED del %s × variación de USO (nasdaq.com)" % d0, ud[-1])
+    br = rcsv(out, "hist/fred/DCOILBRENTEU.csv")
+    if br:
+        put("BRENT", float(br[-1]["v"]), round((float(br[-1]["v"]) / float(br[-2]["v"]) - 1) * 100, 3) if len(br) > 1 else None, "USD", "FRED DCOILBRENTEU", br[-1]["date"])
     # Argentina
     for k, v in mep_ccl(q).items():
         put(k, v["px"], None, "ARS", v["src"])
@@ -968,14 +1023,33 @@ def main():
             if fails >= 3:
                 MANIFEST["fred:" + sid] = {"ok": False, "ts": STAMP, "error": "omitida: FRED no responde (3 fallas seguidas)"}
                 continue
-            rows = source("fred:" + sid, fred, sid)
+            old = rcsv(out, "hist/fred/%s.csv" % sid)
+            # una vez por serie: historia completa desde 1990 (FRED sirve lo que tiene; ICE BofA trae ~3 años); después incremental
+            deep = not old or old[0].get("date", "9") > "2000-12-31" and not (rjson(out, "hist/fred_meta.json", {}) or {}).get(sid, {}).get("deep")
+            rows = source("fred:" + sid, fred, sid, deep)
             fails = 0 if rows else fails + 1
             if rows:
-                wcsv(out, "hist/fred/%s.csv" % sid, merge_hist(rcsv(out, "hist/fred/%s.csv" % sid), rows, 700), ["date", "v"])
-        tc = source("treasury_curve", treasury_curve)
+                wcsv(out, "hist/fred/%s.csv" % sid, merge_hist(old, rows, 12000), ["date", "v"])
+                if deep:
+                    fm = rjson(out, "hist/fred_meta.json", {}) or {}
+                    fm[sid] = {"deep": TODAY.isoformat(), "from": rows[0]["date"]}
+                    wjson(out, "hist/fred_meta.json", fm)
+        old_tc = rcsv(out, "hist/ust_curve.csv")
+        yrs = range(2010, TODAY.year + 1) if not old_tc or old_tc[0].get("date", "9") > "2010-12-31" else None  # historia desde 2010 una vez
+        tc = source("treasury_curve", treasury_curve, yrs)
         if tc:
             cols = list(tc[-1].keys())
-            wcsv(out, "hist/ust_curve.csv", tc[-520:], cols)
+            for r in old_tc:
+                for k in cols:
+                    r.setdefault(k, "")
+            merged_tc = merge_hist([{k: r.get(k) for k in cols} for r in old_tc], tc, 5000)
+            wcsv(out, "hist/ust_curve.csv", merged_tc, cols)
+        old_rc = rcsv(out, "hist/ust_real_curve.csv")
+        yrs_r = range(2010, TODAY.year + 1) if not old_rc else None
+        rc = source("treasury_real_curve", treasury_curve, yrs_r, "daily_treasury_real_yield_curve")
+        if rc:
+            cols_r = list(rc[-1].keys())
+            wcsv(out, "hist/ust_real_curve.csv", merge_hist([{k: r.get(k) for k in cols_r} for r in old_rc], rc, 5000), cols_r)
         vh = source("cboe_vix_hist", vix_hist)
         if vh:
             wcsv(out, "hist/vix.csv", vh, ["date", "o", "h", "l", "c"])
