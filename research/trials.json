@@ -1,0 +1,22 @@
+{
+ "_doc": "Pruebas que cuentan para el Deflated Sharpe de la puerta a la fase 2 (charter secciones 1 y 14; CIOW_20261212_2, aprobada el 13-dic). Las reglas registradas (status registrada) toman su Sharpe del backtest vigente de pipeline/strategies.py en cada completa; las descartadas y las variantes, del resultado publicado el día de la prueba (convención de su fuente: Sharpe anual en exceso de cash_rate_usd 3%). Toda prueba nueva se agrega acá el mismo día, antes de ver resultados de otras.",
+ "metodo": "Bailey y López de Prado (2014). SR = Sharpe anual en exceso del cash de cada prueba. V[SR] = varianza muestral (n − 1) de los SR anuales de todas las pruebas. N = cantidad de pruebas acumuladas. SR0 (anual) = raíz(V[SR]) × ((1 − γ) × Φ⁻¹(1 − 1/N) + γ × Φ⁻¹(1 − 1/(N·e))), γ = 0,5772. Para la regla evaluada: SR y SR0 en unidades del período de su serie (anual / raíz de períodos por año), T = cantidad de retornos, γ3 = asimetría y γ4 = curtosis (no en exceso) de sus retornos en exceso; DSR = Φ((SR − SR0) × raíz(T − 1) / raíz(1 − γ3·SR + (γ4 − 1)/4·SR²)). Umbral de la puerta: 0,95, sobre el registro forward con 6 meses o más; el DSR del backtest se publica como referencia.",
+ "trials": [
+  {"id": "lrs_v1", "fecha": "2026-12-07", "tipo": "registrada"},
+  {"id": "trend_multi_v1", "fecha": "2026-12-07", "tipo": "registrada"},
+  {"id": "rsi2_us_v1", "fecha": "2026-12-07", "tipo": "registrada"},
+  {"id": "sector_mom_v1", "fecha": "2026-12-07", "tipo": "registrada"},
+  {"id": "crypto_trend_v1", "fecha": "2026-12-07", "tipo": "registrada"},
+  {"id": "ar_mom_v1", "fecha": "2026-12-07", "tipo": "registrada"},
+  {"id": "fin_de_mes_sp", "fecha": "2026-12-07", "tipo": "descartada", "from": "2016-12", "to": "2026-12", "freq": "daily", "sharpe_anual": 0.42, "fuente": "claude/backtests.md sección 7 (CFD en Exness)"},
+  {"id": "momentum_dual_sp_em", "fecha": "2026-12-07", "tipo": "descartada", "from": "2016-12", "to": "2026-12", "freq": "monthly", "sharpe_anual": -0.02, "fuente": "claude/backtests.md sección 7 (CEDEAR)"},
+  {"id": "tendencia_gd35d", "fecha": "2026-12-07", "tipo": "descartada", "from": "2023-03", "to": "2026-12", "freq": "daily", "sharpe_anual": 0.20, "fuente": "claude/backtests.md sección 7"},
+  {"id": "canasta_panel_200", "fecha": "2026-12-07", "tipo": "descartada", "from": "2023-03", "to": "2026-12", "freq": "daily", "sharpe_anual": 0.13, "fuente": "claude/backtests.md sección 7"},
+  {"id": "cambio_ley_al35d_gd35d", "fecha": "2026-12-07", "tipo": "descartada", "from": "2023-03", "to": "2026-12", "freq": "daily", "sharpe_anual": 0.53, "fuente": "claude/backtests.md sección 7"},
+  {"id": "lrs_band15", "fecha": "2026-12-08", "tipo": "variante", "from": "2016-12-05", "to": "2026-12-07", "freq": "daily", "sharpe_anual": 0.65, "fuente": "research/variantes_2026-12-08_resultados.json"},
+  {"id": "lrs_2c", "fecha": "2026-12-08", "tipo": "variante", "from": "2016-12-05", "to": "2026-12-07", "freq": "daily", "sharpe_anual": 0.73, "fuente": "research/variantes_2026-12-08_resultados.json"},
+  {"id": "crypto_vt40", "fecha": "2026-12-08", "tipo": "variante", "from": "2017-08-17", "to": "2026-12-07", "freq": "daily", "sharpe_anual": 1.02, "fuente": "research/variantes_2026-12-08_resultados.json"},
+  {"id": "crypto_flow", "fecha": "2026-12-08", "tipo": "variante", "from": "2017-08-17", "to": "2026-12-07", "freq": "daily", "sharpe_anual": 1.19, "fuente": "research/variantes_2026-12-08_resultados.json"},
+  {"id": "lrs_v2", "fecha": "2026-12-13", "tipo": "registrada"}
+ ]
+}
