@@ -265,7 +265,8 @@
    "infl_margin_monthly": 0.001,
    "cer_asset_class": "bond",
    "premium_monthly": 0.0025,
-   "max_fx_chg_20d": 0.03
+   "max_fx_chg_20d": 0.03,
+   "choice_band_monthly": 0.0005
   }
  },
  "vat": 0.21,
@@ -402,5 +403,16 @@
    },
    "source": "spot, comisión estándar 0,10%"
   }
+ },
+ "seeds": {
+  "through": "2026-12-14",
+  "cash_interest_usd": 5.5703,
+  "b6040_ex_interest": 0.974655,
+  "nota": "Semillas para estados anteriores al motor 1.6 (BO_20261208_2): interés del cash acreditado del 7 al 14-dic (cash × 3% × días / 365 sobre los saldos de nav/*) y 60/40 sin interés desde el cierre del 4-dic (SPY de nav/*). Sólo se usan si el estado no trae interest_cum_usd o bench.b6040x."
+ },
+ "bench_first_open": {
+  "date": "2026-12-07",
+  "spy_open": 724.86,
+  "source": "hist/us/SPY.csv de la capa de datos (apertura de la primera rueda en que el libro pudo ejecutar; CIOW_20261212_1)"
  }
 }
