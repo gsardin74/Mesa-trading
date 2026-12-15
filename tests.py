@@ -458,3 +458,126 @@ assert any("semilla" in x for x in oW2["audit"]), oW2["audit"]  # estado viejo: 
 print("W ok: NAV sin interés %.2f (interés %.2f), 60/40 sin interés %s%%, SPY desde la apertura del 7-dic %s%%" % (
     nW["nav_ex_interes_usd"], nW["interest_cum_usd"], nW["bench"]["b6040_ex_interes_cum_pct"], nW["bench"]["spy_desde_primera_apertura_pct"]))
 print("TODOS LOS TESTS OK (incl. U, V y W)")
+
+
+# X-Y: motor 1.7 (comandos regime y risk: MAC_20261210_1 y RSK_20261211_2)
+import datetime as _dt
+
+
+def bdays(a, b):
+    d, out = _dt.date.fromisoformat(a), []
+    while d <= _dt.date.fromisoformat(b):
+        if d.weekday() < 5:
+            out.append(str(d))
+        d += _dt.timedelta(days=1)
+    return out
+
+
+def wcsv(path, header, rows):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(",".join(header) + "\n")
+        for r in rows:
+            f.write(",".join(repr(x) if isinstance(x, float) else str(x) for x in r) + "\n")
+
+
+def mkregime(name, up=(True, True), hy=3.0, vix=14.0, real_jump=0.0, usd_chg=-0.02):
+    root = os.path.join(W, name)
+    days = bdays("2025-11-03", "2026-12-11")
+    n = len(days)
+    for sym, u in zip(("SPY", "EEM"), up):
+        a, b = (500.0, 700.0) if u else (700.0, 500.0)
+        wcsv(os.path.join(root, "hist/us/%s.csv" % sym), ["date", "c"], [(d, a + (b - a) * i / (n - 1)) for i, d in enumerate(days)])
+    wcsv(os.path.join(root, "hist/fred/BAMLH0A0HYM2.csv"), ["date", "v"], [(d, hy) for d in days])
+    wcsv(os.path.join(root, "hist/vix.csv"), ["date", "c"], [(d, vix) for d in days])
+    wcsv(os.path.join(root, "hist/fred/VIXCLS.csv"), ["date", "v"], [(d, 30.0) for d in days[:-1]])  # FRED un día atrás: manda la más nueva
+    wcsv(os.path.join(root, "hist/ust_real_curve.csv"), ["date", "10 YR"], [(d, 2.0 + (real_jump if d > "2026-11-20" else 0.0)) for d in days])
+    wcsv(os.path.join(root, "hist/fred/DTWEXBGS.csv"), ["date", "v"], [(d, 100.0 * (1 + (usd_chg if d >= "2026-11-02" else 0.0))) for d in days])
+    return root
+
+
+h_neutral = [{"date": "2026-12-10", "score": 0, "raw": "NEUTRAL", "effective": "NEUTRAL"}]
+dX1 = mkregime("rgX1")
+x1 = run("regime", "--data", dX1, "--params", P, "--asof", "2026-12-11")
+assert {c["name"]: c["value"] for c in x1["components"]} == {"tendencia_spy": 1, "tendencia_eem": 1, "credito": 1, "volatilidad": 1, "tasas": 0, "dolar": 1}, x1["components"]
+assert x1["score"] == 5 and x1["raw"] == "RISK-ON" and x1["effective"] == "RISK-ON" and not x1["notes"], x1
+assert [c["data"] for c in x1["components"] if c["name"] == "volatilidad"] == [{"vix": 14.0, "date": "2026-12-11"}], x1["components"]
+x1b = run("regime", "--data", dX1, "--params", P, "--asof", "2026-12-11", "--history", w("hX1.json", h_neutral))
+assert x1b["effective"] == "NEUTRAL", x1b["histeresis"]  # subir pide dos lecturas seguidas
+x1c = run("regime", "--data", dX1, "--params", P, "--asof", "2026-12-14", "--history", w("hX1c.json", x1b["history_next"]))
+assert x1c["effective"] == "RISK-ON", x1c["histeresis"]
+x1d = run("regime", "--data", dX1, "--params", P, "--asof", "2026-12-11", "--history", w("hX1d.json", x1b["history_next"]))
+assert x1d["effective"] == "NEUTRAL" and len(x1d["history_next"]) == 2, x1d  # relectura del mismo día: no es segunda lectura
+dX2 = mkregime("rgX2", up=(False, False), hy=4.0, vix=20.0, real_jump=0.5, usd_chg=0.0)
+x2 = run("regime", "--data", dX2, "--params", P, "--asof", "2026-12-11", "--history", w("hX2.json", [dict(h_neutral[0], score=-2)]))
+assert x2["score"] == -3 and x2["raw"] == "RISK-OFF" and x2["effective"] == "NEUTRAL", (x2["score"], x2["histeresis"])  # cae 1 punto: dos lecturas
+x2b = run("regime", "--data", dX2, "--params", P, "--asof", "2026-12-14", "--history", w("hX2b.json", x2["history_next"]))
+assert x2b["effective"] == "RISK-OFF", x2b["histeresis"]
+dX3 = mkregime("rgX3", up=(False, False), hy=4.0, vix=20.0, real_jump=0.5, usd_chg=0.05)
+x3 = run("regime", "--data", dX3, "--params", P, "--asof", "2026-12-11", "--history", w("hX3.json", [dict(h_neutral[0], score=-2)]))
+assert x3["score"] == -4 and x3["effective"] == "RISK-OFF", (x3["score"], x3["histeresis"])  # cae 2: baja inmediata
+dX4 = mkregime("rgX4", up=(False, False), hy=4.0, vix=40.0, real_jump=0.5, usd_chg=0.05)
+x4 = run("regime", "--data", dX4, "--params", P, "--asof", "2026-12-11", "--history", w("hX4.json", [dict(h_neutral[0], raw="RISK-ON", effective="RISK-ON", score=4)]))
+assert x4["raw"] == "CRISIS" and x4["effective"] == "CRISIS" and x4["crisis"]["checks"] == {"vix": True, "hy": False, "spy_caida": False}, x4["crisis"]
+print("X ok: regime score %s %s, histéresis (sube con 2 lecturas, relectura del mismo día no cuenta, baja de 1 punto con 2, de 2 inmediata), CRISIS" % (x1["score"], x1["raw"]))
+
+# Y: risk con series sintéticas (betas exactas, conversión a MEP, stress por clase)
+rootY = os.path.join(W, "rkY")
+daysY = bdays("2025-10-01", "2026-12-11")
+rs = [0.01 * math.sin(t * 1.7) + 0.002 * math.cos(t * 0.3) for t in range(len(daysY))]
+
+
+def path_from(rets, p0=100.0):
+    out, p = [], p0
+    for r in rets:
+        p *= 1 + r
+        out.append(p)
+    return out
+
+
+spyY, qqqY, tstY, tstaY = path_from(rs, 500.0), path_from([1.5 * r for r in rs], 400.0), path_from([1.2 * r for r in rs], 50.0), path_from([0.8 * r for r in rs], 10.0)
+mepY = [1400.0 * 1.001 ** i for i in range(len(daysY))]
+gldY = path_from([0.005 * math.sin(t * 2.3) for t in range(len(daysY))], 200.0)
+alY = path_from([0.5 * r + 0.004 * math.cos(t * 1.1) for t, r in enumerate(rs)], 60.0)
+for sym, ser in (("SPY", spyY), ("QQQ", qqqY), ("TST", tstY), ("GLD", gldY)):
+    wcsv(os.path.join(rootY, "hist/us/%s.csv" % sym), ["date", "c", "v"], [(d, c, 1e6) for d, c in zip(daysY, ser)])
+wcsv(os.path.join(rootY, "hist/ar/TSTD.csv"), ["date", "c", "v"], [(d, c / 5, 1e5) for d, c in zip(daysY, tstY)])
+wcsv(os.path.join(rootY, "hist/ar/TSTA.csv"), ["date", "c", "v"], [(d, c * m, 2e5) for d, c, m in zip(daysY, tstaY, mepY)])
+wcsv(os.path.join(rootY, "hist/ar/AL30D.csv"), ["date", "c", "v"], [(d, c, 1e6) for d, c in zip(daysY, alY)])
+wcsv(os.path.join(rootY, "hist/mep.csv"), ["date", "mep"], list(zip(daysY, mepY)))
+allY = [str(_dt.date(2025, 10, 1) + _dt.timedelta(days=i)) for i in range(437)]
+wcsv(os.path.join(rootY, "hist/crypto/BTC.csv"), ["date", "c", "v"], [(d, 50000.0 + 10 * i + 500 * math.sin(i), 1e3) for i, d in enumerate(allY)])  # con fines de semana
+
+
+def qlin(xs, p):
+    s_ = sorted(xs)
+    k = (len(s_) - 1) * p
+    f = int(math.floor(k))
+    c = min(f + 1, len(s_) - 1)
+    return s_[f] + (s_[c] - s_[f]) * (k - f)
+
+
+r250 = rs[-250:]
+stY0 = {"asof": "2026-12-11", "nav_usd": 10000.0, "positions": []}
+pfY = {"nucleo": [{"key": "SPY.US", "weight": 0.75}, {"key": "QQQ.US", "weight": 0.75}]}
+y0 = run("risk", "--state", w("stY0.json", stY0), "--data", rootY, "--params", P, "--asof", "2026-12-11", "--proforma", w("pfY.json", pfY))
+nY = y0["pro_forma"]["nucleo"]
+pnlY = [1.875 * r for r in r250]
+sigY = math.sqrt(sum(0.94 ** k * x * x for k, x in enumerate(reversed(pnlY))) / sum(0.94 ** k for k in range(250)))
+assert y0["libro"]["n_obs"] == 0 and not y0["warnings"], (y0["libro"], y0["warnings"])
+assert nY["n_obs"] == 250 and close(nY["var95_hist_pct"], round(-qlin(pnlY, 0.05) * 100, 3), 1e-6) and close(nY["var95_param_ewma_pct"], round(1.645 * sigY * 100, 3), 1e-6), nY
+assert close(nY["beta_spy"], 1.875, 1e-6) and close(y0["capacidad_nucleo"]["nocional_compatible_pct"], round(0.035 / (1.645 * sigY / 1.5) * 100, 1), 1e-3), (nY, y0["capacidad_nucleo"])
+stressY0 = {s_["scenario"][0]: s_["pro_forma_pnl_pct"]["nucleo"] for s_ in y0["stress"]}
+assert stressY0["1"] == -18.75 and stressY0["3"] == -7.5 and stressY0["6"] == -65.625 and stressY0["2"] == 0, stressY0
+stY = dict(stY0, positions=[
+    {"instrument": "TSTD", "asset_class": "cedear", "ccy": "USD", "direction": "long", "qty": 100, "mv_usd": 1000.0, "entry_px": 10.0, "last_px": 10.0, "stop": 9.0, "atr": 0.5},
+    {"instrument": "TSTA", "asset_class": "stock_ar", "ccy": "ARS", "direction": "long", "qty": 50, "mv_usd": 1500.0, "entry_px": 14000.0, "last_px": 14000.0},
+    {"instrument": "US500", "proxy": "SPY.US", "asset_class": "cfd", "ccy": "USD", "direction": "short", "qty": 0.4, "notional_usd": 2000.0, "mv_usd": 30.0}])
+y1 = run("risk", "--state", w("stY.json", stY), "--data", rootY, "--params", P, "--asof", "2026-12-11", "--proforma", w("pfY.json", pfY))
+lb = y1["libro"]
+assert close(lb["beta_spy"], 0.04, 1e-6) and close(lb["var95_hist_pct"], round(-qlin([0.04 * r for r in r250], 0.05) * 100, 3), 1e-6), lb  # 0,1×1,2 + 0,15×0,8 − 0,2 (TSTA a MEP)
+stY1 = {s_["scenario"][0]: (s_["pnl_pct"], s_["pro_forma_pnl_pct"]["nucleo"]) for s_ in y1["stress"]}
+assert stY1["1"] == (0.35, -18.4) and stY1["2"] == (-4.8, -4.8) and stY1["3"] == (-0.35, -7.85), stY1  # CEDEAR D por beta / us_stock + canje; acción AR por ar_equity
+assert [(x["instrument"], x["status"]) for x in y1["liquidity"]] == [("TSTD", "ok"), ("TSTA", "ok"), ("US500", "ok")] and y1["stop_quality"] == [{"instrument": "TSTD", "dist_atr": 2.0, "status": "ok"}], (y1["liquidity"], y1["stop_quality"])
+print("Y ok: risk VaR núcleo %.3f%% (beta %.3f), capacidad %.1f%%, libro beta %.3f, stress 1/2/3 %s" % (nY["var95_hist_pct"], nY["beta_spy"], y0["capacidad_nucleo"]["nocional_compatible_pct"], lb["beta_spy"], [stY1[k][0] for k in "123"]))
+print("TODOS LOS TESTS OK (incl. X e Y)")
