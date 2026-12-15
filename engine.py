@@ -25,16 +25,18 @@ Cambios 1.6 (2026-12-15, aprobados por Gastón el 13-dic): órdenes de cripto v�
 decisión (ENG_20261213_1); carry_v4 con las dos ramas, costo propio del CER y banda de indiferencia (AR_20261211_1);
 NAV y retorno también sin el interés del cash, y 60/40 sin interés (BO_20261208_2); SPY desde la primera apertura
 del libro (CIOW_20261212_1).
+Cambios 1.7 (2026-12-15, aprobados por Gastón el 13-dic): comando regime con las definiciones fijas en params.regime_score
+(MAC_20261210_1) y comando risk que reproduce el cálculo de Market Risk con los supuestos en params.risk (RSK_20261211_2).
 
 Convenciones:
   qty en unidades del instrumento; valor = qty * px * multiplier (bonos y letras cotizan por 100 VN -> multiplier 0.01;
   opciones BYMA -> 100). ccy "ARS" se convierte a USD con el MEP; "USD" sin conversión.
   asset_class: stock_ar, cedear, bond, on, letra, option, cfd, fx_cfd, crypto. cfd/fx_cfd son derivados (sólo P&L en cash).
 """
-import argparse, json, math, copy
+import argparse, csv, json, math, os, copy
 import datetime as dt
 
-ENGINE_VERSION = "1.6"
+ENGINE_VERSION = "1.7"
 DERIV = {"cfd", "fx_cfd"}
 EPS = 1e-9
 AR_CLASSES = {"stock_ar", "bond", "on", "letra"}  # riesgo Argentina por instrumento (charter sección 5), no por venue
@@ -1409,6 +1411,312 @@ def cmd_carry(a):
            "choice": choice, "rp_ok": rp_ok, "on": on, "weights": w, "cash_weight": 0.0 if on else 1.0, "meta": meta, "warnings": warn}, a.out)
 
 
+# ---------------- régimen (charter sección 4; definiciones fijas en params.regime_score) ----------------
+RANK = {"CRISIS": 0, "RISK-OFF": 1, "NEUTRAL": 2, "RISK-ON": 3}
+
+
+def _csv_series(path, col="c", scale=1.0):
+    """[(fecha, valor)] ordenada de un CSV de la capa de datos (col c para precios, v para FRED)."""
+    out = []
+    try:
+        with open(path) as f:
+            for r in csv.DictReader(f):
+                v = r.get(col)
+                if v not in (None, "", "."):
+                    out.append((r["date"], float(v) * scale))
+    except FileNotFoundError:
+        return []
+    return sorted(out)
+
+
+def _on_or_before(ser, day):
+    xs = [x for x in ser if x[0] <= day]
+    return xs[-1] if xs else (None, None)
+
+
+def _weekly(ser):
+    out, last = [], None
+    for d, v in ser:
+        k = D(d).isocalendar()[:2]
+        if out and k == last:
+            out[-1] = (d, v)
+        else:
+            out.append((d, v))
+        last = k
+    return out
+
+
+def regime_score(data, asof, cfg):
+    """Score de régimen con datos de la capa de datos hasta asof. Cada componente informa su dato y su fecha."""
+    comps, notes = [], []
+    lb = cfg["lookback_days"]
+
+    def trend(sym):
+        ser = [x for x in _csv_series(os.path.join(data, "hist/us/%s.csv" % sym)) if x[0] <= asof]
+        wk = _weekly(ser)
+        if len(wk) < cfg["sma_long_weeks"]:
+            return {"name": "tendencia_" + sym.lower(), "value": 0, "data": {"error": "historia corta"}}
+        px = ser[-1][1]
+        mid = sum(v for _, v in wk[-cfg["sma_mid_weeks"]:]) / cfg["sma_mid_weeks"]
+        lng = sum(v for _, v in wk[-cfg["sma_long_weeks"]:]) / cfg["sma_long_weeks"]
+        val = 1 if (px > lng and mid > lng) else -1 if (px < lng and mid < lng) else 0
+        return {"name": "tendencia_" + sym.lower(), "value": val, "data": {"px": rnd(px, 2), "sma_mid": rnd(mid, 2), "sma_long": rnd(lng, 2), "date": ser[-1][0]},
+                "umbral": "precio y media de %d semanas contra la de %d (%.2f)" % (cfg["sma_mid_weeks"], cfg["sma_long_weeks"], lng)}
+    comps += [trend("SPY"), trend("EEM")]
+    hy = [x for x in _csv_series(os.path.join(data, "hist/fred/BAMLH0A0HYM2.csv"), "v", 100.0) if x[0] <= asof]
+    if hy:
+        d0, h0 = hy[-1]
+        _, hb = _on_or_before(hy, str(D(d0) - dt.timedelta(days=lb)))
+        chg = h0 - hb if hb is not None else None
+        val = -1 if (h0 > cfg["hy_off"] or (chg is not None and chg >= cfg["hy_chg_off"])) else 1 if (h0 < cfg["hy_on"] and (chg is None or chg <= cfg["hy_chg_on"])) else 0
+        comps.append({"name": "credito", "value": val, "data": {"hy_oas_pb": rnd(h0, 1), "chg_pb": rnd(chg, 1) if chg is not None else None, "date": d0},
+                      "umbral": "+1 si < %d pb y sube ≤ %d en %d días; −1 si > %d o sube ≥ %d" % (cfg["hy_on"], cfg["hy_chg_on"], lb, cfg["hy_off"], cfg["hy_chg_off"])})
+    vx = [x for x in _csv_series(os.path.join(data, "hist/vix.csv")) if x[0] <= asof]
+    vf = [x for x in _csv_series(os.path.join(data, "hist/fred/VIXCLS.csv"), "v") if x[0] <= asof]
+    vlast = max([s_[-1] for s_ in (vx, vf) if s_], default=(None, None))
+    if vlast[0]:
+        v = vlast[1]
+        comps.append({"name": "volatilidad", "value": 1 if v < cfg["vix_on"] else -1 if v > cfg["vix_off"] else 0,
+                      "data": {"vix": rnd(v, 2), "date": vlast[0]}, "umbral": "+1 si < %s; −1 si > %s" % (cfg["vix_on"], cfg["vix_off"])})
+    rr = [x for x in _csv_series(os.path.join(data, "hist/ust_real_curve.csv"), "10 YR") if x[0] <= asof] or \
+        [x for x in _csv_series(os.path.join(data, "hist/fred/DFII10.csv"), "v") if x[0] <= asof]
+    if rr:
+        d0, r0 = rr[-1]
+        _, rb = _on_or_before(rr, str(D(d0) - dt.timedelta(days=lb)))
+        chg = (r0 - rb) * 100 if rb is not None else None
+        comps.append({"name": "tasas", "value": -1 if (chg is not None and chg >= cfg["real_chg_off_bp"]) else 0,
+                      "data": {"real10y": rnd(r0, 3), "chg_bp": rnd(chg, 1) if chg is not None else None, "date": d0},
+                      "umbral": "−1 si la tasa real 10 años sube ≥ %d pb en %d días; %s" % (cfg["real_chg_off_bp"], lb, cfg["tasas_pendiente"])})
+    usd = [x for x in _csv_series(os.path.join(data, "hist/fred/DTWEXBGS.csv"), "v") if x[0] <= asof]
+    if usd:
+        d0, u0 = usd[-1]
+        _, ub = _on_or_before(usd, str(D(d0) - dt.timedelta(days=cfg["dollar_lookback_days"])))
+        chg = (u0 / ub - 1) * 100 if ub else None
+        comps.append({"name": "dolar", "value": 1 if (chg is not None and chg < 0) else -1 if (chg is not None and chg > cfg["usd_off_pct"]) else 0,
+                      "data": {"usd_broad": rnd(u0, 3), "chg_pct": rnd(chg, 2) if chg is not None else None, "date": d0},
+                      "umbral": "+1 si cae en %d días; −1 si sube > %s%%" % (cfg["dollar_lookback_days"], cfg["usd_off_pct"])})
+    score = sum(c["value"] for c in comps)
+    raw = "RISK-ON" if score >= cfg["on_score"] else "RISK-OFF" if score <= cfg["off_score"] else "NEUTRAL"
+    cr = cfg["crisis"]
+    spy = [x for x in _csv_series(os.path.join(data, "hist/us/SPY.csv")) if x[0] <= asof]
+    win = spy[-cr["spy_dd_window"]:]
+    spy_dd = (win[-1][1] / max(v for _, v in win) - 1) * 100 if win else None
+    checks = {"vix": vlast[1] is not None and vlast[1] > cr["vix"], "hy": bool(hy) and hy[-1][1] > cr["hy"],
+              "spy_caida": spy_dd is not None and spy_dd < -cr["spy_dd_pct"]}
+    if any(checks.values()):
+        raw = "CRISIS"
+    if len(comps) < 6:
+        notes.append("faltan componentes: %s" % ", ".join(sorted({"tendencia_spy", "tendencia_eem", "credito", "volatilidad", "tasas", "dolar"} - {c["name"] for c in comps})))
+    return {"score": score, "raw": raw, "components": comps,
+            "crisis": {"checks": checks, "spy_caida_desde_max_pct": rnd(spy_dd, 2) if spy_dd is not None else None,
+                       "umbral": "VIX > %s, HY > %s pb o SPY −%s%% desde su máximo de %d ruedas" % (cr["vix"], cr["hy"], cr["spy_dd_pct"], cr["spy_dd_window"])}, "notes": notes}
+
+
+def regime_effective(raw, score, history):
+    """Histéresis del charter (sección 4) con la lectura anterior: subir requiere dos lecturas seguidas que lo indiquen;
+    bajar es inmediato si el score cae 2 o más o hay CRISIS; si cae 1 punto, también dos lecturas."""
+    if not history:
+        return raw, "sin historia: efectivo = crudo"
+    prev = history[-1]
+    prev_eff = prev.get("effective") or prev.get("regime")
+    prev_raw = prev.get("raw") or prev.get("regime")
+    prev_score = prev.get("score")
+    if raw == "CRISIS":
+        return raw, "CRISIS: inmediato"
+    r, pe, pr = RANK[raw], RANK.get(prev_eff, 2), RANK.get(prev_raw, 2)
+    if r > pe:
+        if pr > pe:
+            eff = min(r, pr)
+            return [k for k, v in RANK.items() if v == eff][0], "sube: segunda lectura seguida por encima del efectivo anterior"
+        return prev_eff, "sube sólo con dos lecturas seguidas: queda %s" % prev_eff
+    if r < pe:
+        if prev_score is not None and prev_score - score >= 2:
+            return raw, "baja inmediata: el score cayó %s puntos" % (prev_score - score)
+        if pr < pe:
+            eff = max(r, pr)
+            return [k for k, v in RANK.items() if v == eff][0], "baja: segunda lectura seguida por debajo del efectivo anterior"
+        return prev_eff, "baja de 1 punto: necesita dos lecturas; queda %s" % prev_eff
+    return raw, "sin cambio"
+
+
+def cmd_regime(a):
+    p = Params(jload(a.params))
+    cfg = p.d["regime_score"]
+    asof = str(a.asof or dt.date.today())
+    # una relectura del mismo día (o una historia con fechas posteriores) no cuenta como lectura anterior
+    hist = [h for h in (jload(a.history, []) or []) if str(h.get("date", ""))[:10] < asof]
+    res = regime_score(a.data, asof, cfg)
+    eff, why = regime_effective(res["raw"], res["score"], hist)
+    jdump({"engine_version": ENGINE_VERSION, "asof": asof, **res, "effective": eff, "histeresis": why,
+           "history_next": (hist + [{"date": asof, "score": res["score"], "raw": res["raw"], "effective": eff}])[-6:],
+           "definiciones": {k: v for k, v in cfg.items()}}, a.out)
+
+
+# ---------------- riesgo de mercado (RSK_20261211_2; supuestos en params.risk) ----------------
+def _price_series(data, key, ccy=None):
+    """Serie de cierres en USD de una clave del motor: .US -> hist/us, BTC/ETH/SOL -> hist/crypto, resto -> hist/ar
+    (en pesos se convierte con hist/mep.csv)."""
+    if key.endswith(".US"):
+        ser = _csv_series(os.path.join(data, "hist/us/%s.csv" % key[:-3]))
+    elif key in ("BTC", "ETH", "SOL"):
+        ser = _csv_series(os.path.join(data, "hist/crypto/%s.csv" % key))
+    else:
+        ser = _csv_series(os.path.join(data, "hist/ar/%s.csv" % key))
+        if ccy == "ARS":
+            mep = dict(_csv_series(os.path.join(data, "hist/mep.csv"), "mep"))
+            ser = [(d, v / mep[d]) for d, v in ser if mep.get(d)]
+    return dict(ser)
+
+
+def _returns(series_by_key, keys, window):
+    common = sorted(set.intersection(*[set(series_by_key[k]) for k in keys])) if keys else []
+    rets = {k: [series_by_key[k][common[i]] / series_by_key[k][common[i - 1]] - 1 for i in range(1, len(common))] for k in keys}
+    return common[1:][-window:], {k: v[-window:] for k, v in rets.items()}
+
+
+def _qlin(xs, p):
+    s_ = sorted(xs)
+    k = (len(s_) - 1) * p
+    f = math.floor(k)
+    c = min(f + 1, len(s_) - 1)
+    return s_[f] + (s_[c] - s_[f]) * (k - f)
+
+
+def _beta(y, x):
+    my, mx = sum(y) / len(y), sum(x) / len(x)
+    vx = sum((a - mx) ** 2 for a in x)
+    return sum((a - mx) * (b - my) for a, b in zip(x, y)) / vx if vx else None
+
+
+def risk_metrics(ws, sers, cfg):
+    """Métricas de una cartera ws [(clave, peso)] con el calendario común de sus propias claves; betas con el calendario
+    común de la cartera y cada factor."""
+    keys = sorted({k for k, _ in ws})
+    dates, rets = _returns(sers, keys, cfg["window"])
+    pnl = [sum(w * rets[k][i] for k, w in ws) for i in range(len(dates))]
+    n = len(pnl)
+    if n < 30:
+        return {"n_obs": n, "nota": "historia insuficiente"}
+    lam = cfg["ewma_lambda"]
+    sig = math.sqrt(sum(lam ** k * x * x for k, x in enumerate(reversed(pnl))) / sum(lam ** k for k in range(n)))
+    q975 = _qlin(pnl, 1 - cfg["cvar_conf"])
+    tail = [x for x in pnl if x <= q975]
+    w60 = pnl[-cfg["param_window"]:]
+    m60 = sum(w60) / len(w60)
+    sd60 = math.sqrt(sum((x - m60) ** 2 for x in w60) / (len(w60) - 1))
+    out = {"n_obs": n, "var95_hist_pct": rnd(-_qlin(pnl, 1 - cfg["var_conf"]) * 100, 3), "cvar975_hist_pct": rnd(-sum(tail) / len(tail) * 100, 3),
+           "var95_param_ewma_pct": rnd(cfg["z95"] * sig * 100, 3), "var95_param_%dd_pct" % cfg["param_window"]: rnd(cfg["z95"] * sd60 * 100, 3),
+           "vol_ann_pct": rnd(sig * math.sqrt(252) * 100, 2), "peor_dia_pct": rnd(min(pnl) * 100, 3), "desde": dates[0], "hasta": dates[-1]}
+    # betas: calendario común de todas las series del cálculo (EE.UU., BYMA y cripto), como Market Risk
+    d2, r2 = _returns(sers, sorted(sers), cfg["window"])
+    p2 = [sum(w * r2[k][i] for k, w in ws) for i in range(len(d2))]
+    for name, fk in cfg["factors"].items():
+        out["beta_" + name] = rnd(_beta(p2, r2[fk]), 3) if fk in r2 and len(d2) > 30 else None
+    return out
+
+
+def cmd_risk(a):
+    """VaR, CVaR, volatilidad, betas, stress, liquidez y calidad de stops del libro (y de carteras pro forma) con la historia
+    de la capa de datos. Reproduce el método de Market Risk; no decide qué número manda para el límite."""
+    p = Params(jload(a.params))
+    cfg = p.d["risk"]
+    st = jload(a.state)
+    nav = float(st["nav_usd"])
+    pro = jload(a.proforma, {}) or {}
+    asof = str(a.asof or st.get("asof") or dt.date.today())
+    warns = []
+    expo = []  # (clave de serie, peso firmado, posición o None)
+    for pos in st.get("positions", []):
+        if pos.get("closed"):
+            continue
+        key = pos.get("proxy") or pos["instrument"]
+        w = sgn(pos.get("direction")) * float(pos.get("notional_usd") or abs(pos.get("mv_usd") or 0)) / nav
+        expo.append((key, w, pos))
+    unders = {pos["instrument"][:-1] + ".US" for _, _, pos in expo if pos.get("asset_class") == "cedear" and str(pos["instrument"]).endswith("D")}
+    keys = sorted({k for k, _, _ in expo} | set(cfg["factors"].values()) | {x["key"] for v in pro.values() for x in v} |
+                  {"SPY.US", "QQQ.US", "GLD.US", "BTC"} | unders)
+    ccy = {k: (pos.get("ccy") if pos else None) for k, _, pos in expo}
+    sers = {k: {d: v for d, v in _price_series(a.data, k, ccy.get(k)).items() if d <= asof} for k in keys}
+    miss = [k for k in keys if len(sers[k]) < 30]
+    if miss:
+        warns.append("sin historia suficiente: %s" % ", ".join(miss))
+    keys = [k for k in keys if k not in miss]
+    sers = {k: v for k, v in sers.items() if k in keys}
+    spy_k = cfg["factors"]["spy"]
+
+    _, r_all = _returns(sers, sorted(sers), cfg["window"])  # betas con el calendario común de todas las series
+
+    def beta_spy(k):
+        if k not in r_all or spy_k not in r_all:
+            return None
+        return _beta(r_all[k], r_all[spy_k]) if k != spy_k else 1.0
+    res = {"engine_version": ENGINE_VERSION, "asof": asof, "nav_usd": nav, "metodo": cfg["metodo"], "warnings": warns}
+    ws = [(k, w) for k, w, _ in expo if k in sers]
+    res["libro"] = risk_metrics(ws, sers, cfg) if ws else {"n_obs": 0, "nota": "libro sin posiciones con historia: riesgo 0"}
+    res["pro_forma"] = {}
+    for name, items in pro.items():
+        ws2 = ws + [(x["key"], float(x["weight"])) for x in items if x["key"] in sers]
+        res["pro_forma"][name] = risk_metrics(ws2, sers, cfg)
+    # capacidad del núcleo: nocional compatible con el VaR del límite para la canasta SPY/QQQ 50/50
+    core = [x for x in (cfg.get("nucleo") or []) if x in sers]
+    if core:
+        dates, rets = _returns(sers, core, cfg["window"])
+        bk = [sum(rets[k][i] for k in core) / len(core) for i in range(len(dates))]
+        sig = math.sqrt(sum(cfg["ewma_lambda"] ** k * x * x for k, x in enumerate(reversed(bk))) / sum(cfg["ewma_lambda"] ** k for k in range(len(bk))))
+        res["capacidad_nucleo"] = {"sigma_d_pct": rnd(sig * 100, 4), "nocional_compatible_pct": rnd(p.d["limits"].get("max_var95", 0.035) / (cfg["z95"] * sig) * 100, 1)}
+
+    def shock_of(key, pos, sc):
+        ac = (pos or {}).get("asset_class")
+        def val(k):
+            v = sc.get(k)
+            if v == "beta":
+                b = beta_spy(k)
+                return b * sc.get(cfg["factors"]["spy"], 0) if b is not None else None
+            return v
+        if key in sc:
+            return val(key)
+        if ac == "crypto" or key in ("BTC", "ETH", "SOL"):
+            return val("BTC")
+        if ac == "cedear" and str((pos or {}).get("instrument", "")).endswith("D"):
+            und = pos["instrument"][:-1] + ".US"
+            base = val(und) if und in sc else sc.get("us_stock") if "us_stock" in sc else (beta_spy(und) or 0) * sc.get(cfg["factors"]["spy"], 0) if und in sers else None
+            return None if base is None else base + sc.get("canje_cedear_d", 0)
+        if country_of(pos or {}) == "AR":
+            return sc.get("ar_equity") if ac == "stock_ar" else val(cfg["factors"]["ar"])
+        if key.endswith(".US"):
+            return sc["us_stock"] if "us_stock" in sc else (beta_spy(key) or 0) * sc.get(cfg["factors"]["spy"], 0)
+        return None
+    res["stress"] = []
+    for sc in cfg["stress"]:
+        rows = []
+        for k, w, pos in expo:
+            sh = shock_of(k, pos, sc["shocks"])
+            if sh is None:
+                warns.append("stress '%s': sin shock para %s (0)" % (sc["name"], k))
+                sh = 0.0
+            rows.append({"instrument": (pos or {}).get("instrument", k), "peso_pct": rnd(w * 100, 2), "shock_pct": rnd(sh, 2)})
+        pf = {name: rnd(sum(float(x["weight"]) * (shock_of(x["key"], None, sc["shocks"]) or 0) for x in items) +
+                        sum(r_["peso_pct"] * r_["shock_pct"] for r_ in rows) / 100, 3) for name, items in pro.items()}
+        res["stress"].append({"scenario": sc["name"], "pnl_pct": rnd(sum(r_["peso_pct"] * r_["shock_pct"] for r_ in rows) / 100, 3),
+                              "pro_forma_pnl_pct": pf, "posiciones": rows, "supuesto": sc.get("supuesto")})
+    res["liquidity"], res["stop_quality"] = [], []
+    for k, w, pos in expo:
+        if pos.get("asset_class") in DERIV:
+            res["liquidity"].append({"instrument": pos["instrument"], "status": "ok", "nota": "CFD: liquidez del subyacente"})
+        else:
+            path = os.path.join(a.data, "hist/us/%s.csv" % k[:-3]) if k.endswith(".US") else os.path.join(a.data, "hist/crypto/%s.csv" % k) if k in ("BTC", "ETH", "SOL") else os.path.join(a.data, "hist/ar/%s.csv" % k)
+            vols = [v for _, v in _csv_series(path, "v")][-20:]
+            adv = sorted(vols)[len(vols) // 2] if vols else None
+            days = float(pos["qty"]) / (cfg["liquidity_frac"] * adv) if adv else None
+            res["liquidity"].append({"instrument": pos["instrument"], "qty": pos["qty"], "adv20_mediana_un": adv, "dias_salida": rnd(days, 4) if days is not None else None,
+                                     "status": "sin dato" if days is None else "ok" if days <= 1 else "warn"})
+        if pos.get("stop") is not None and pos.get("atr"):
+            dist = abs(float(pos.get("last_px") or pos["entry_px"]) - float(pos["stop"])) / float(pos["atr"])
+            res["stop_quality"].append({"instrument": pos["instrument"], "dist_atr": rnd(dist, 2),
+                                        "status": "ruido (< 1 ATR)" if dist < 1 else "cola (> 4 ATR)" if dist > 4 else "ok"})
+    jdump(res, a.out)
+
+
 def cmd_shadow(a):
     p = Params(jload(a.params))
     bk = jload(a.book) or {}
@@ -1553,6 +1861,8 @@ def main():
     add("carry", cmd_carry, "inputs", "params", "out")
     add("shadow", cmd_shadow, "book", "prices", "targets", "params", "asof", "name", "out")
     add("replay", cmd_replay, "idea", "path", "params", "policy", "mep", "out")
+    add("regime", cmd_regime, "data", "params", "asof", "history", "out")
+    add("risk", cmd_risk, "state", "data", "params", "asof", "proforma", "out")
     a = ap.parse_args()
     if getattr(a, "freq", None) is None and a.cmd in ("indicators", "trend"):
         a.freq = "daily"

@@ -56,7 +56,9 @@
   "liquidity_frac": 0.1,
   "min_rr": 1.5,
   "max_margin": 0.3,
-  "max_systematic_notional": 1.5
+  "max_systematic_notional": 1.5,
+  "max_var95": 0.035,
+  "max_cvar975": 0.05
  },
  "regimes": {
   "RISK-ON": {
@@ -414,5 +416,126 @@
   "date": "2026-12-07",
   "spy_open": 724.86,
   "source": "hist/us/SPY.csv de la capa de datos (apertura de la primera rueda en que el libro pudo ejecutar; CIOW_20261212_1)"
+ },
+ "regime_score": {
+  "sma_mid_weeks": 10,
+  "sma_long_weeks": 40,
+  "lookback_days": 28,
+  "dollar_lookback_days": 91,
+  "hy_on": 350,
+  "hy_off": 500,
+  "hy_chg_on": 50,
+  "hy_chg_off": 100,
+  "vix_on": 16,
+  "vix_off": 25,
+  "real_chg_off_bp": 40,
+  "usd_off_pct": 4,
+  "on_score": 3,
+  "off_score": -3,
+  "crisis": {
+   "vix": 35,
+   "hy": 600,
+   "spy_dd_pct": 15,
+   "spy_dd_window": 21
+  },
+  "dato": "último valor publicado de cada serie hasta la fecha de la corrida (asof); cada componente informa su fecha",
+  "tasas_pendiente": "bull o bear steepening sin definición aprobada: no puntúan (sólo la tasa real)",
+  "fuente": "MAC_20261210_1 aprobada por Gastón el 13-dic: medias semanales de 10 y 40, ventana de 4 semanas = 28 días corridos, dólar a 3 meses = 91 días; umbrales del score de Global Macro"
+ },
+ "risk": {
+  "window": 250,
+  "ewma_lambda": 0.94,
+  "var_conf": 0.95,
+  "cvar_conf": 0.975,
+  "param_window": 60,
+  "z95": 1.645,
+  "liquidity_frac": 0.1,
+  "factors": {
+   "spy": "SPY.US",
+   "ar": "AL30D"
+  },
+  "nucleo": [
+   "SPY.US",
+   "QQQ.US"
+  ],
+  "metodo": "Método de Market Risk del 11-dic (RSK_20261211_2, aprobada el 13-dic): retornos diarios de cierre en USD de los últimos 250 días hábiles comunes (pesos a MEP), pesos = nocional firmado / NAV. VaR 95% histórico = −cuantil 5% con interpolación lineal; CVaR 97,5% = −promedio de los retornos ≤ cuantil 2,5%; VaR paramétrico EWMA = 1,645 × σ (λ 0,94, media cero, pesos normalizados); VaR paramétrico de 60 días = 1,645 × desvío muestral; volatilidad anual = σ EWMA × raíz(252); betas = pendiente MCO contra SPY.US y AL30D, y betas de stress contra SPY.US, con el calendario común de todas las series del cálculo (EE.UU., BYMA y cripto); las demás métricas, con el calendario común de las series de cada cartera. Qué VaR manda para el límite de 3,5% no se decide acá (sección 5).",
+  "stress": [
+   {
+    "name": "1 SPX −10%, VIX 35, HY +150 pb",
+    "shocks": {
+     "SPY.US": -10,
+     "QQQ.US": "beta",
+     "BTC": "beta",
+     "GLD.US": 0,
+     "AL30D": -3,
+     "ar_equity": -3
+    },
+    "supuesto": "QQQ, cripto, acciones y CEDEARs por beta de 250 días contra SPY; oro 0; Argentina −3 (contagio emergente)"
+   },
+   {
+    "name": "2 Argentina: riesgo país +400 pb, MEP +20%, Merval en USD −30%, hard-dollar −15%",
+    "shocks": {
+     "SPY.US": 0,
+     "QQQ.US": 0,
+     "BTC": 0,
+     "GLD.US": 0,
+     "AL30D": -15,
+     "ar_equity": -30,
+     "us_stock": 0,
+     "canje_cedear_d": -3
+    },
+    "supuesto": "CEDEARs en especie D −3 por compresión del canje CCL/MEP; EE.UU. sin cambio"
+   },
+   {
+    "name": "3 UST10Y +75 pb",
+    "shocks": {
+     "SPY.US": -4,
+     "QQQ.US": -6,
+     "BTC": -8,
+     "GLD.US": -4,
+     "AL30D": -3,
+     "ar_equity": -3,
+     "us_stock": -7
+    },
+    "supuesto": "sensibilidad por duración de la renta variable: SPY −4, QQQ −6, acciones individuales −7; oro −4 por tasa real"
+   },
+   {
+    "name": "4 Cripto −40%",
+    "shocks": {
+     "SPY.US": -2,
+     "QQQ.US": -3,
+     "BTC": -40,
+     "GLD.US": 0,
+     "AL30D": -1,
+     "ar_equity": -1
+    },
+    "supuesto": "contagio a acciones: SPY −2, QQQ −3; acciones y CEDEARs por beta"
+   },
+   {
+    "name": "5 DXY +5% y oro −8%",
+    "shocks": {
+     "SPY.US": -3,
+     "QQQ.US": -4,
+     "BTC": -6,
+     "GLD.US": -8,
+     "AL30D": -4,
+     "ar_equity": -4
+    },
+    "supuesto": "dólar fuerte: SPY −3, QQQ −4, Argentina −4, cripto −6"
+   },
+   {
+    "name": "6 Combinado tipo 2008: SPX −35%, Argentina −45%, cripto −60%, oro +5%",
+    "shocks": {
+     "SPY.US": -35,
+     "QQQ.US": "beta",
+     "BTC": -60,
+     "GLD.US": 5,
+     "AL30D": -45,
+     "ar_equity": -45,
+     "canje_cedear_d": -3
+    },
+    "supuesto": "QQQ, acciones y CEDEARs por beta (+ canje −3 en especie D); Argentina −45"
+   }
+  ]
  }
 }
