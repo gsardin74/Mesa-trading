@@ -9,8 +9,9 @@ Modos:
 Escribe en --out (la rama `data`). Cada fuente queda en manifest.json con ok, timestamp y error; una fuente caída no
 frena al resto. Los precios llevan fuente y fetched_at (UTC).
 """
-import argparse, csv, datetime as dt, email.utils, html, io, json, os, re, sys, time, urllib.parse, urllib.request
+import argparse, csv, datetime as dt, email.utils, html, io, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
+from zoneinfo import ZoneInfo
 
 UA_BROWSER = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
               "Accept": "application/json, text/plain, */*", "Accept-Language": "en-US,en;q=0.9"}
@@ -28,16 +29,40 @@ def log(*a):
     print(*a, file=sys.stderr, flush=True)
 
 
+class HostDown(Exception):
+    """El servidor no respondió HOST_MAX veces seguidas en esta corrida: no se le pide más."""
+
+
+HOST_MAX = 3
+HOST_FAILS = {}    # servidor -> pedidos seguidos sin respuesta (timeout o conexión caída)
+HOST_SKIPPED = {}  # servidor -> pedidos omitidos por el corte
+
+
+def _no_answer(e):
+    """Sin respuesta del servidor. Un error HTTP (403, 404, 500) es una respuesta: no cuenta para el corte."""
+    return isinstance(e, OSError) and not isinstance(e, urllib.error.HTTPError)
+
+
 def get(url, headers=UA_BROWSER, timeout=45, tries=2):
+    """Corte por servidor: uno caído no puede comerse el tiempo del job (el 17 y 18-dic-2026 Nasdaq dejó de responder,
+    cada símbolo esperaba 1 a 2 minutos y GitHub canceló tres completas a los 40 sin publicar nada)."""
+    host = urllib.parse.urlsplit(url).netloc
+    if HOST_FAILS.get(host, 0) >= HOST_MAX:
+        HOST_SKIPPED[host] = HOST_SKIPPED.get(host, 0) + 1
+        raise HostDown("omitida: %s no responde (%d fallas seguidas)" % (host, HOST_MAX))
     last = None
     for i in range(tries):
         try:
             req = urllib.request.Request(url, headers=headers)
             with urllib.request.urlopen(req, timeout=timeout) as r:
-                return r.read()
+                body = r.read()
+            HOST_FAILS[host] = 0
+            return body
         except Exception as e:  # noqa: BLE001
             last = e
-            time.sleep(1.5 * (i + 1))
+            if i + 1 < tries:
+                time.sleep(1.5 * (i + 1))
+    HOST_FAILS[host] = HOST_FAILS.get(host, 0) + 1 if _no_answer(last) else 0
     raise last
 
 
@@ -56,6 +81,10 @@ def source(name, fn, *a, **kw):
         if empty:
             MANIFEST[name]["error"] = "respuesta vacía"
         return res
+    except HostDown as e:
+        if not name.startswith("nasdaq_"):  # las de Nasdaq se resumen en la fuente "nasdaq" (tienen respaldo)
+            MANIFEST[name] = {"ok": False, "ts": STAMP, "error": str(e)}
+        return None
     except Exception as e:  # noqa: BLE001
         MANIFEST[name] = {"ok": False, "ts": STAMP, "ms": int((time.time() - t) * 1000), "error": repr(e)[:240]}
         log("FALLÓ", name, repr(e)[:240])
@@ -236,7 +265,7 @@ def nasdaq_hist(sym, assetclass, years=6):
     frm = (TODAY - dt.timedelta(days=int(365 * years))).isoformat()
     u = "https://api.nasdaq.com/api/quote/%s/historical?assetclass=%s&fromdate=%s&todate=%s&limit=9999" % (
         urllib.parse.quote(sym), assetclass, frm, TODAY.isoformat())
-    j = get_json(u, headers=UA_NASDAQ, timeout=60)
+    j = get_json(u, headers=UA_NASDAQ, timeout=60 if years > 1 else 25)
     rows = (((j or {}).get("data") or {}).get("tradesTable") or {}).get("rows") or []
     outr = []
     for r in rows:
@@ -275,7 +304,7 @@ def nasdaq_quote(sym, assetclass):
     """Precio de la rueda regular. Fuera de horario Nasdaq pone el after-hours o pre-market en primaryData y el
     cierre ("Closed at ... 4:00 PM ET") en secondaryData: se toma el cierre y el precio extendido va aparte."""
     u = "https://api.nasdaq.com/api/quote/%s/info?assetclass=%s" % (urllib.parse.quote(sym), assetclass)
-    j = get_json(u, headers=UA_NASDAQ, timeout=30)
+    j = get_json(u, headers=UA_NASDAQ, timeout=15)
     d = (j or {}).get("data") or {}
     recs = [r for r in (d.get("primaryData") or {}, d.get("secondaryData") or {}) if num(r.get("lastSalePrice")) is not None]
     if not recs:
@@ -303,12 +332,60 @@ def nasdaq_bar(sym, assetclass, prev_close=None):
     v = None
     try:
         u = "https://api.nasdaq.com/api/quote/%s/summary?assetclass=%s" % (urllib.parse.quote(sym), assetclass)
-        sd = (((get_json(u, headers=UA_NASDAQ, timeout=30) or {}).get("data") or {}).get("summaryData")) or {}
+        sd = (((get_json(u, headers=UA_NASDAQ, timeout=15) or {}).get("data") or {}).get("summaryData")) or {}
         v = num((sd.get("ShareVolume") or {}).get("value"))
     except Exception as e:  # noqa: BLE001
         log("nasdaq summary", sym, repr(e)[:120])
     o = float(prev_close) if prev_close else c
     return {"date": qd["session_date"], "o": o, "h": max(o, c), "l": min(o, c), "c": c, "v": round(v) if v else None}
+
+
+# ---------------- EE.UU., respaldo (stockanalysis) ----------------
+# Comparado el 18-dic-2026 contra hist/us (Nasdaq) en las 62 especies y 250 ruedas: mismo OHLC sin ajustar por dividendos
+# (diferencia máxima 0,002%), salvo el 20-abr-2026, que en Nasdaq es una barra de relleno, y barras provisorias.
+SA = "https://stockanalysis.com/api"
+SA_CLS = {"etf": "e", "stocks": "s"}
+
+
+def et_today():
+    return NOW.astimezone(ZoneInfo("America/New_York")).date().isoformat()
+
+
+def sa_quote(sym, assetclass):
+    """Misma forma que nasdaq_quote: precio de la rueda regular y, fuera de horario, el extendido aparte."""
+    d = (get_json("%s/quotes/%s/%s" % (SA, SA_CLS[assetclass], urllib.parse.quote(sym)), headers=UA_PLAIN, timeout=15) or {}).get("data") or {}
+    if num(d.get("p")) is None:
+        raise ValueError("sin precio")
+    closed = d.get("ms") == "closed"
+    out = {"px": num(d["p"]), "chg_pct": num(d.get("cp")), "ts_src": d.get("u"), "status": d.get("ms"),
+           "session_closed": closed, "session_date": d.get("td"), "src": "stockanalysis.com"}
+    if closed and num(d.get("ep")) is not None:
+        out.update(ext_px=num(d["ep"]), ext_chg_pct=num(d.get("ecp")), ext_ts=d.get("eu"))
+    return out
+
+
+def sa_hist(sym, assetclass, closed_day=None):
+    """OHLC diario. La barra de hoy (hora de Nueva York) sólo entra si la rueda ya cerró (closed_day)."""
+    j = get_json("%s/symbol/%s/%s/history?range=6M&period=Daily" % (SA, SA_CLS[assetclass], urllib.parse.quote(sym)), headers=UA_PLAIN, timeout=20)
+    hoy, rows = et_today(), []
+    for r in (j or {}).get("data") or []:
+        d, c = r.get("t"), num(r.get("c"))
+        if not d or c is None or d > hoy or (d == hoy and closed_day != hoy):
+            continue
+        v = num(r.get("v"))
+        rows.append({"date": d, "o": num(r.get("o")), "h": num(r.get("h")), "l": num(r.get("l")), "c": c, "v": round(v) if v else None})
+    if not rows:
+        raise ValueError("sin filas")
+    return sorted(rows, key=lambda r: r["date"])
+
+
+def recent_only(old, new, days=10):
+    """Del respaldo sólo entran las ruedas que faltan y las de los últimos días (pisa barras provisorias). El resto de la
+    historia no se toca: las reglas registradas se re-simulan sobre ella."""
+    if not old:
+        return new
+    frm = (dt.date.fromisoformat(old[-1]["date"]) - dt.timedelta(days=days)).isoformat()
+    return [r for r in new if r["date"] >= frm]
 
 
 # ---------------- BYMA histórico (data912) ----------------
@@ -600,6 +677,11 @@ def last_two(rows, key="c"):
     return a, (round((a / b - 1) * 100, 3) if b else None), v[-1]["date"]
 
 
+def us_src(out, sym):
+    """De dónde salió la última barra de hist/us."""
+    return ((rjson(out, "hist/us_meta.json", {}) or {}).get(sym) or {}).get("src") or "nasdaq.com"
+
+
 def build_latest(out, q, extra):
     L = {}
 
@@ -614,7 +696,8 @@ def build_latest(out, q, extra):
 
     # EE.UU.: ETFs y acciones (cotización Nasdaq en vivo si hay; si no, último cierre)
     for sym, qd in (extra.get("us_quotes") or {}).items():
-        put(sym, qd["px"], qd.get("chg_pct"), "USD", "nasdaq.com (cierre)" if qd.get("session_closed") else "nasdaq.com")
+        src = qd.get("src") or "nasdaq.com"
+        put(sym, qd["px"], qd.get("chg_pct"), "USD", src + " (cierre)" if qd.get("session_closed") else src)
         if qd.get("ts_src"):
             L[sym]["ts_src"] = str(qd["ts_src"])[:40]
         if qd.get("ext_px") is not None:
@@ -625,7 +708,7 @@ def build_latest(out, q, extra):
     for sym in ("SPY", "QQQ", "IWM", "DIA", "EEM", "GLD", "SLV", "USO", "TLT", "HYG", "UUP", "IBIT"):
         if sym not in L:
             c, ch, d = last_two(rcsv(out, "hist/us/%s.csv" % sym))
-            put(sym, c, ch, "USD", "nasdaq.com (cierre)", d)
+            put(sym, c, ch, "USD", us_src(out, sym) + " (cierre)", d)
     us = (q or {}).get("usa_stocks") or {}
     for sym in ("MSFT", "AAPL", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "MELI"):
         r = us.get(sym)
@@ -816,7 +899,7 @@ def engine_prices(out, q, latest, uni):
 
     pv = PROV_INFO or {}
     for sym in uni["us_etfs"] + uni["us_stocks"]:
-        add(sym + ".US", rcsv(out, "hist/us/%s.csv" % sym), "USD", "nasdaq.com OHLC")
+        add(sym + ".US", rcsv(out, "hist/us/%s.csv" % sym), "USD", us_src(out, sym) + " OHLC")
         if sym in (pv.get("symbols") or []) and sym + ".US" in items:
             for r in items[sym + ".US"]["closes"]:
                 if r["date"] == pv.get("date"):
@@ -892,7 +975,7 @@ def main():
     extra["vix_live"] = None  # Nasdaq no publica el índice VIX ('sin precio') y CBOE niega la cotización diferida desde GitHub (403)
     usq = {}
     for sym in ("SPY", "QQQ", "IWM", "DIA", "GLD", "TLT", "USO", "HYG", "EEM", "UUP", "IBIT", "SLV"):
-        r = source("nasdaq_quote:" + sym, nasdaq_quote, sym, "etf")
+        r = source("nasdaq_quote:" + sym, nasdaq_quote, sym, "etf") or source("sa_quote:" + sym, sa_quote, sym, "etf")
         if r:
             usq[sym] = r
     extra["us_quotes"] = usq
@@ -913,23 +996,28 @@ def main():
                 return 16
             return 0.3 if len(rcsv(out, "hist/us/%s.csv" % s)) >= 250 else 16
         official = {}  # última fecha que trajo el histórico de Nasdaq en esta corrida
-        for sym in uni["us_etfs"]:
-            rows = source("nasdaq_hist:" + sym, nasdaq_hist, sym, "etf", yrs(sym))
+        spyq = usq.get("SPY") or {}
+        closed_day = spyq.get("session_date") if spyq.get("session_closed") else None
+        prov = {}  # barras de la rueda que acaba de cerrar: marcan el NAV; la completa siguiente las confirma
+        us_list = [(s_, "etf") for s_ in uni["us_etfs"]] + [(s_, "stocks") for s_ in uni["us_stocks"]]
+        for sym, cls_ in us_list:
+            old_ = rcsv(out, "hist/us/%s.csv" % sym)
+            rows, src_ = source("nasdaq_hist:" + sym, nasdaq_hist, sym, cls_, yrs(sym)), "nasdaq.com"
+            if not rows:
+                rows, src_ = source("sa_hist:" + sym, sa_hist, sym, cls_, closed_day), "stockanalysis.com"
+                rows = recent_only(old_, rows) if rows else rows
+                if rows and rows[-1]["date"] == et_today():
+                    prov[sym] = rows[-1]["date"]
+                time.sleep(0.15)
             if rows:
                 official[sym] = rows[-1]["date"]
-                wcsv(out, "hist/us/%s.csv" % sym, merge_hist(rcsv(out, "hist/us/%s.csv" % sym), rows, 4200), ["date", "o", "h", "l", "c", "v"])
-        for sym in uni["us_stocks"]:
-            rows = source("nasdaq_hist:" + sym, nasdaq_hist, sym, "stocks", yrs(sym))
-            if rows:
-                official[sym] = rows[-1]["date"]
-                wcsv(out, "hist/us/%s.csv" % sym, merge_hist(rcsv(out, "hist/us/%s.csv" % sym), rows, 4200), ["date", "o", "h", "l", "c", "v"])
+                usmeta[sym]["src"] = src_
+                wcsv(out, "hist/us/%s.csv" % sym, merge_hist(old_, rows, 4200), ["date", "o", "h", "l", "c", "v"])
         wjson(out, "hist/us_meta.json", usmeta)
         # barra provisoria de la rueda que acaba de cerrar: el histórico de Nasdaq la publica al día siguiente
-        spyq = usq.get("SPY") or {}
-        prov = {}
         sd_ = spyq.get("session_date")
         if spyq.get("session_closed") and sd_:
-            for sym, cls_ in [(s_, "etf") for s_ in uni["us_etfs"]] + [(s_, "stocks") for s_ in uni["us_stocks"]]:
+            for sym, cls_ in us_list:
                 rows_ = rcsv(out, "hist/us/%s.csv" % sym)
                 last = rows_[-1].get("date", "") if rows_ else ""
                 if sym in official:
@@ -942,12 +1030,14 @@ def main():
                     continue
                 b = source("nasdaq_bar:" + sym, nasdaq_bar, sym, cls_, num((base or [{}])[-1].get("c")))
                 time.sleep(0.15)
+                if not b:  # Nasdaq no la dio: la de esa fecha en el respaldo
+                    b = next((r for r in source("sa_hist:" + sym, sa_hist, sym, cls_, closed_day) or [] if r["date"] == sd_), None)
                 if b and b["date"] == sd_ and (not base or b["date"] > base[-1]["date"]):
                     wcsv(out, "hist/us/%s.csv" % sym, merge_hist(base, [b], 4200), ["date", "o", "h", "l", "c", "v"])
                     prov[sym] = b["date"]
         global PROV_INFO
         PROV_INFO = {"date": spyq.get("session_date"), "n": len(prov), "symbols": sorted(prov),
-                     "nota": "barra de la rueda del día con el cierre y el volumen de Nasdaq; apertura = cierre anterior y máximo/mínimo = apertura/cierre (sin dato confiable); la completa siguiente la reemplaza por la oficial"} if prov else None
+                     "nota": "barra de la rueda del día con el cierre y el volumen; de Nasdaq: apertura = cierre anterior y máximo/mínimo = apertura/cierre (sin dato confiable); del respaldo stockanalysis: OHLC del día; la completa siguiente la reemplaza por la oficial"} if prov else None
         # BYMA OHLC (fijos + dinámicos por volumen)
         meta = {}
         ar_list = [("stocks", s) for s in uni["ar_stocks"]] + [("bonds", s) for s in uni["ar_bonds"]]
@@ -1178,10 +1268,16 @@ def main():
     wjson(out, "latest.json", latest)
     if a.mode == "full":
         wjson(out, "engine/prices_universe.json", engine_prices(out, q, latest, uni))
+    nq = "api.nasdaq.com"  # resumen de Nasdaq: si se cortó, cuántos pedidos se omitieron (los cubre sa_quote / sa_hist)
+    if HOST_FAILS.get(nq, 0) >= HOST_MAX:
+        MANIFEST["nasdaq"] = {"ok": False, "ts": STAMP, "error": "no responde (%d fallas seguidas); %d pedidos omitidos; respaldo: stockanalysis.com" % (HOST_MAX, HOST_SKIPPED.get(nq, 0))}
+    else:
+        MANIFEST["nasdaq"] = {"ok": True, "ts": STAMP}
     # manifest: conserva el último estado de las fuentes que este modo no corrió
     # una completa corre todas las fuentes vigentes: lo que no corrió ya no se pide (símbolos que salieron de las listas
     # dinámicas, fuentes reemplazadas) y se descarta; en vivo se conserva el estado de la última completa
-    srcs = {} if a.mode == "full" else dict(prev_manifest.get("sources") or {})
+    srcs = {} if a.mode == "full" else {k: v for k, v in (prev_manifest.get("sources") or {}).items()
+                                        if not k.startswith(("nasdaq_quote:", "sa_quote:"))}  # en vivo se piden todas de nuevo
     srcs.update(MANIFEST)
     srcs.pop("us_provisional_bars", None)
     nohist = sorted(k for k, v in MANIFEST.items() if not v.get("ok") and k.startswith("d912_hist") and "sin historia" in v.get("error", ""))
@@ -1195,6 +1291,9 @@ def main():
     ref_day = (rcsv(out, "hist/us/SPY.csv") or [{}])[-1].get("date")
     lagging = [{"key": k, "date": li[k].get("date"), "ref": ref_day} for k in ("VIX",)
                if k in li and ref_day and li[k].get("date") and li[k]["date"] < ref_day]
+    sq = (extra.get("us_quotes") or {}).get("SPY") or {}
+    if sq.get("session_closed") and sq.get("session_date") and ref_day and ref_day < sq["session_date"]:
+        lagging.append({"key": "SPY.US", "date": ref_day, "ref": sq["session_date"]})  # historia de EE.UU. atrás de la última rueda cerrada
     stale = sorted(k for k, v in srcs.items() if v.get("ok") and str(v.get("ts", "")) < lim)
     wjson(out, "manifest.json", {"generated_at": STAMP, "mode": a.mode, "ok": ok, "failed": len(real) - ok,
                                  "failed_sources": sorted(set(k for k, v in srcs.items() if not v.get("ok")) | set(stale)),
