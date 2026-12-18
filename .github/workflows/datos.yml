@@ -67,13 +67,15 @@ jobs:
           )
           echo "mode=$M" | tee -a "$GITHUB_OUTPUT"
       - name: Datos
+        id: datos
         if: steps.m.outputs.mode != 'skip'
         run: python3 code/pipeline/fetch.py --mode ${{ steps.m.outputs.mode }} --out data
       - name: Estrategias por regla
         if: steps.m.outputs.mode == 'full'
         run: python3 code/pipeline/strategies.py --data data --engine code/engine.py --params code/params.json
       - name: Publicar (un solo commit, sin historia)
-        if: steps.m.outputs.mode != 'skip'
+        # si fallan las estrategias, los datos se publican igual (la corrida queda en rojo)
+        if: ${{ !cancelled() && steps.datos.outcome == 'success' }}
         run: |
           cd data
           git config user.name "mesa-datos"
