@@ -424,7 +424,13 @@ def dsr(sr_ann, per_year, T, skew, kurt, trials_sr):
             "v_sr_ann": round(v, 4), "n_trials": n, "T": T, "skew": skew, "kurt": kurt}
 
 
-def forward_log(sid, rec, fw, st, last_day):
+# diferencias del registro con causa verificada: se siguen publicando, pero no marcan error. Valen sólo para ese par exacto de
+# valores: si el registro o la re-simulación cambian, vuelve a saltar.
+FWD_EXPLICADAS = {("ar_mom_v1", "2026-12-16", 10612.96, 10697.81): (
+    "registrado el 16-dic 21:58Z con el MEP del 15-dic (1.662,81), porque AL30/AL30D todavía no tenía la barra del 16 (1.649,81); desde el 18-dic no se registra una rueda sin su MEP")}
+
+
+def forward_log(sid, rec, fw, st, last_day, kind=None):
     """Registro forward inmutable (EXT_20261213_3): una línea por fecha en strategies/forward_log/<id>.jsonl que nunca se
     reescribe, con el código y los cierres usados; cada completa re-simula y compara con lo registrado."""
     d = os.path.join(A.data, "strategies", "forward_log")
@@ -446,14 +452,20 @@ def forward_log(sid, rec, fw, st, last_day):
         pv = (json.load(open(os.path.join(A.data, "manifest.json"))) or {}).get("us_provisional_bars") or {}
     except (OSError, ValueError):
         pv = {}
+    for m in mism:
+        why = FWD_EXPLICADAS.get((sid, m["date"], m["registrado"], m["re_simulado"]))
+        if why:
+            m["explicada"] = why
     provisional = pv.get("date") == last_day and any(s_ in (pv.get("symbols") or []) for s_ in st["assets"])
+    if kind == "ar_usd" and last_day not in MEP:  # precios de hoy con el MEP de ayer: se registra cuando esté el MEP del día
+        provisional = True
     if fw and last_day >= rec["forward_start"] and not provisional and not any(e["date"] == last_day for e in old):
         with open(p, "a") as f:
             f.write(json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n")
         old.append(entry)
-    return {"ok": not mism, "registros": len(old), "desde": old[0]["date"] if old else None, "diferencias": mism[:10],
+    return {"ok": all(m.get("explicada") for m in mism), "registros": len(old), "desde": old[0]["date"] if old else None, "diferencias": mism[:10],
             "pendiente_por_provisoria": provisional,
-            "nota": "re-simulado contra registrado (NAV, tolerancia USD 0,01); el registro no se reescribe; un día con barra provisoria se registra con la oficial"}
+            "nota": "re-simulado contra registrado (NAV, tolerancia USD 0,01); el registro no se reescribe; un día con barra provisoria o sin MEP del día se registra con la oficial"}
 
 
 def main():
@@ -510,7 +522,7 @@ def main():
                               "backtest": {"dias_con_senal": bt_diag.get("signal_days", 0), "dias_con_tope": bt_diag.get("capped_days", 0)},
                               "forward": {"dias_con_senal": fw_diag.get("signal_days", 0), "dias_con_tope": fw_diag.get("capped_days", 0)}}
         rec["_fw_trades_all"] = fw_trades
-        rec["forward_check"] = forward_log(sid, rec, fw, st, last_day)
+        rec["forward_check"] = forward_log(sid, rec, fw, st, last_day, kind)
         rec.pop("_fw_trades_all")
         recs[sid] = (rec, kind)
     # Deflated Sharpe (CIOW_20261212_2): todas las pruebas de research/trials.json; las registradas con su backtest vigente
