@@ -69,6 +69,8 @@ jobs:
       - name: Datos
         id: datos
         if: steps.m.outputs.mode != 'skip'
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}   # clave gratuita de la API de FRED; si no está, se usa el CSV público
         run: python3 code/pipeline/fetch.py --mode ${{ steps.m.outputs.mode }} --out data
       - name: Estrategias por regla
         if: steps.m.outputs.mode == 'full'
