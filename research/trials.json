@@ -17,6 +17,8 @@
   {"id": "lrs_2c", "fecha": "2026-12-08", "tipo": "variante", "from": "2016-12-05", "to": "2026-12-07", "freq": "daily", "sharpe_anual": 0.73, "fuente": "research/variantes_2026-12-08_resultados.json"},
   {"id": "crypto_vt40", "fecha": "2026-12-08", "tipo": "variante", "from": "2017-08-17", "to": "2026-12-07", "freq": "daily", "sharpe_anual": 1.02, "fuente": "research/variantes_2026-12-08_resultados.json"},
   {"id": "crypto_flow", "fecha": "2026-12-08", "tipo": "variante", "from": "2017-08-17", "to": "2026-12-07", "freq": "daily", "sharpe_anual": 1.19, "fuente": "research/variantes_2026-12-08_resultados.json"},
-  {"id": "lrs_v2", "fecha": "2026-12-13", "tipo": "registrada"}
+  {"id": "lrs_v2", "fecha": "2026-12-13", "tipo": "registrada"},
+  {"id": "lrs_v3", "fecha": "2026-12-20", "tipo": "descartada", "from": "2016-12-05", "to": "2026-12-18", "freq": "daily", "sharpe_anual": 0.31, "fuente": "research/nucleo_cedear_2026-12-20_resultados.json"},
+  {"id": "nucleo_bh_v1", "fecha": "2026-12-20", "tipo": "registrada"}
  ]
 }
