@@ -581,3 +581,72 @@ assert stY1["1"] == (0.35, -18.4) and stY1["2"] == (-4.8, -4.8) and stY1["3"] ==
 assert [(x["instrument"], x["status"]) for x in y1["liquidity"]] == [("TSTD", "ok"), ("TSTA", "ok"), ("US500", "ok")] and y1["stop_quality"] == [{"instrument": "TSTD", "dist_atr": 2.0, "status": "ok"}], (y1["liquidity"], y1["stop_quality"])
 print("Y ok: risk VaR núcleo %.3f%% (beta %.3f), capacidad %.1f%%, libro beta %.3f, stress 1/2/3 %s" % (nY["var95_hist_pct"], nY["beta_spy"], y0["capacidad_nucleo"]["nocional_compatible_pct"], lb["beta_spy"], [stY1[k][0] for k in "123"]))
 print("TODOS LOS TESTS OK (incl. X e Y)")
+
+
+# Z: motor 1.8 (financiación medida en la cuenta, rangos con CP-1, avisos con barra provisoria, clave de los CFD de acciones)
+PD = json.load(open(P))
+RU = lambda on: {"cp1_reglas": ["lrs_v1", "trend_multi_v1"], "en_cash": on, "asof": "2026-12-18"}
+
+
+def stepZ(st, items, asof, **kw):
+    return run("step", "--state", w("sZ.json", st), "--prices", w("pZ.json", dict({"asof": asof, "mep": {"value": 1662.91, "source": "t"}, "items": items}, **kw)), "--params", P, "--asof", asof)
+
+
+spyZ = {"SPY.US": {"ccy": "USD", "source": "t", "closes": [{"date": "2026-12-17", "c": 719.14}, {"date": "2026-12-18", "c": 727.37}]}}
+# Z1. rangos de sleeves: CP-1 con las reglas en cash, los del régimen si alguna tiene posición, y check con los mismos rangos (BO_20261215_1)
+z1 = stepZ(seed, spyZ, "2026-12-18", rules=RU(True))["state"]
+assert {k: v["range"] for k, v in z1["sleeves"].items()} == {"core": [0, 50], "tactical": [0, 35], "opportunistic": [0, 30], "cash": [10, 100]}, z1["sleeves"]
+ck = {r["name"]: r["status"] for r in run("check", "--state", w("sZc.json", z1), "--params", P)["limits"] if r["name"].startswith("sleeve:")}
+assert set(ck.values()) == {"ok"}, ck
+z1b = stepZ(seed, spyZ, "2026-12-18", rules=RU(False))["state"]
+assert z1b["sleeves"]["core"]["range"] == [25, 50] and z1b["sleeves"]["cash"]["range"] == [10, 50], z1b["sleeves"]
+z1c = stepZ(dict(seed, regime="RISK-OFF"), spyZ, "2026-12-18", rules=RU(True))["state"]  # el régimen más restrictivo manda en máximos de satélites y mínimo de cash
+assert z1c["sleeves"]["core"]["range"] == [0, 40] and z1c["sleeves"]["cash"]["range"] == [30, 100], z1c["sleeves"]
+z1d = stepZ(z1, spyZ, "2026-12-18")["state"]  # sin rules en prices.json: el del estado anterior
+assert z1d["sleeves"]["core"]["range"] == [0, 50] and stepZ(seed, spyZ, "2026-12-18")["state"]["sleeves"]["core"]["range"] == [25, 50]
+# Z2. barra provisoria que cruza el stop (caso LLY del 18-dic): avisa, no ejecuta ni cambia el NAV; con la oficial sale (BO_20261218_1)
+lly = {"idea_id": "Z-LLY", "instrument": "LLY.US", "asset_class": "cfd", "venue": "Exness", "margin_class": "stock", "ccy": "USD", "direction": "long", "qty": 1.39, "multiplier": 1, "lot": 0.01,
+       "type": "MKT", "valid_from": "2026-12-16", "stop": 1288.0, "targets": [1451.26, 1528.0], "atr": 37.14, "strategy_tag": "us_earnings_momentum", "horizon_until": "2027-01-30", "sleeve": "tactical"}
+bz = [{"date": "2026-12-16", "o": 1331.7256, "h": 1341.06, "l": 1320, "c": 1331.11}, {"date": "2026-12-17", "o": 1320, "h": 1331.5, "l": 1315.25, "c": 1325}]
+prov = {"date": "2026-12-18", "o": 1320.77, "h": 1325.0, "l": 1285.48, "c": 1315.76, "provisional": True}
+IT = lambda last: dict(spyZ, **{"LLY.US": {"ccy": "USD", "source": "t", "closes": bz + [last]}})
+z2 = stepZ(dict(copy.deepcopy(seed), pending_orders=[lly]), IT(prov), "2026-12-18", rules=RU(True))
+al = z2["alertas_provisorias"]
+assert [l["reason"] for l in z2["ledger"]] == ["entry"] and len(al) == 1 and al[0]["tipo"] == "salida_posible_con_barra_provisoria" and al[0]["motivo"] == "stop" and al[0]["nivel"] == 1288.0, al
+assert close(al[0]["px_estimado"], 1288 * (1 - 0.0003)) and al[0]["efecto_nav_usd"] < 0 and any("SALIDA POSIBLE" in x for x in z2["warnings"]), al
+assert z2["state"]["positions"][0]["last_eval"] == "2026-12-17" and z2["state"]["alertas_provisorias"] == al
+sin = stepZ(dict(copy.deepcopy(seed), pending_orders=[lly]), IT(dict(prov, l=1300.0)), "2026-12-18", rules=RU(True))
+assert not sin["alertas_provisorias"] and sin["nav"]["nav_usd"] == z2["nav"]["nav_usd"]  # el aviso no mueve el NAV
+z2b = stepZ(z2["state"], IT({k: v for k, v in prov.items() if k != "provisional"}), "2026-12-21", rules=RU(True))
+assert [l["reason"] for l in z2b["ledger"]] == ["stop"] and close(z2b["ledger"][0]["px"], al[0]["px_estimado"]) and not z2b["alertas_provisorias"], z2b["ledger"]
+lim = dict(lly, type="LMT", price=1290.0, stop=1250.0, valid_from="2026-12-18", valid_until="2026-12-22")
+z2c = stepZ(dict(copy.deepcopy(seed), pending_orders=[lim]), IT(prov), "2026-12-18", rules=RU(True))
+assert not z2c["ledger"] and len(z2c["state"]["pending_orders"]) == 1 and z2c["alertas_provisorias"][0]["tipo"] == "fill_posible_con_barra_provisoria", z2c["alertas_provisorias"]
+# Z3. CFD sobre una acción: la clave es TICKER.US; el ticker solo es el CEDEAR en pesos (EQ_20261216_1)
+pxZ = {"asof": "2026-12-16", "mep": {"value": 1662.81}, "items": {"LLY": {"ccy": "ARS", "source": "t", "closes": [{"date": "2026-12-15", "c": 42160.0}]},
+                                                                  "LLY.US": {"ccy": "USD", "source": "t", "closes": [{"date": "2026-12-15", "c": 1331.0}]}}}
+idZ = full({"id": "Z-L", "instrument": "LLY", "proxy": "LLY.US", "proxy_ratio": 1, "asset_class": "cfd", "venue": "Exness", "margin_class": "stock", "ccy": "USD", "direction": "long", "sleeve": "tactical",
+            "strategy_tag": "us_earnings_momentum", "entry": {"type": "MKT", "price": 1331.0}, "stop": 1288.0, "targets": [1451.26], "atr": 37.0, "horizon_days": 45})
+z3 = run("validate", "--idea", w("iZ3.json", idZ), "--params", P, "--prices", w("pZ3.json", pxZ))
+assert not z3["ok"] and any("LLY.US" in e and "pesos" in e for e in z3["errors"]) and not any("unidades" in e for e in z3["errors"]), z3
+z3b = run("validate", "--idea", w("iZ3b.json", dict(idZ, instrument="LLY.US", proxy=None, proxy_ratio=None)), "--params", P, "--prices", w("pZ3.json", pxZ))
+assert z3b["ok"] and any("sin verificar" in x for x in z3b["warnings"]), z3b
+# Z4. financiación medida en la cuenta: por instrumento, sólo largos, hasta el día de la salida (EXT_20261213_2)
+FZ = PD["venues"]["Exness"]["financing"]
+core = {"idea_id": "Z-US500", "instrument": "US500", "proxy": "SPY.US", "proxy_ratio": 10, "asset_class": "cfd", "venue": "Exness", "margin_class": "index_us", "ccy": "USD", "direction": "long", "qty": 1.0,
+        "multiplier": 1, "lot": 0.01, "type": "MKT", "valid_from": "2026-12-21", "sleeve": "systematic", "strategy_tag": "systematic_core"}
+flat = lambda ds: {"SPY.US": {"ccy": "USD", "source": "t", "closes": [{"date": d, "o": 727.0, "h": 727.0, "l": 727.0, "c": 727.0} for d in ds]}}
+z4 = stepZ(dict(copy.deepcopy(seed), pending_orders=[core]), flat(["2026-12-18", "2026-12-21", "2026-12-31"]), "2026-12-31", rules=RU(False))
+esp = 7270.0 * FZ["US500"]["largo_anual"] * 10 / 365
+assert close(z4["state"]["financing_cum_usd"], round(esp, 2)) and close(z4["nav"]["financing_cum_usd"], round(esp, 2)) and esp > 14, (z4["state"]["financing_cum_usd"], esp)
+cerrar = dict(z4["state"], pending_orders=[{"action": "close", "pos_id": "Z-US500", "instrument": "US500", "valid_from": "2027-01-04", "proxy": "SPY.US", "proxy_ratio": 10}])
+z4b = stepZ(cerrar, flat(["2026-12-18", "2026-12-21", "2026-12-31", "2027-01-04"]), "2027-01-04", rules=RU(False))
+assert close(z4b["state"]["financing_cum_usd"], round(7270.0 * FZ["US500"]["largo_anual"] * 14 / 365, 2)) and not z4b["state"]["positions"], z4b["state"]["financing_cum_usd"]
+corto = stepZ(dict(copy.deepcopy(seed), pending_orders=[dict(core, direction="short")]), flat(["2026-12-18", "2026-12-21", "2026-12-31"]), "2026-12-31", rules=RU(False))
+assert corto["state"]["financing_cum_usd"] == 0
+cst = lambda **k: run("cost", "--idea", w("cZ.json", dict({"asset_class": "cfd", "ccy": "USD", "venue": "Exness", "direction": "long", "entry": {"price": 100}, "targets": [110], "horizon_days": 45}, **k)), "--params", P)
+c5, cl = cst(instrument="US500", margin_class="index_us"), cst(instrument="LLY.US", margin_class="stock")
+assert close(c5["rt_cost_pct"], round((0.0006 + FZ["US500"]["largo_anual"] * 45 / 365) * 100, 3), 1e-3) and cl["rt_cost_pct"] == 0.06, (c5["rt_cost_pct"], cl["rt_cost_pct"])
+assert [x for x in cl["alternatives_by_venue"] if x["venue"] == "Exness"][0].get("financiacion_sin_verificar")
+print("Z ok: CP-1 en step y check; aviso con barra provisoria sin tocar ledger ni NAV; clave de CFD de acciones; financiación US500 %.2f USD en 10 noches, costo a 45 días %.2f%%" % (esp, c5["rt_cost_pct"]))
+print("TODOS LOS TESTS OK (incl. Z)")

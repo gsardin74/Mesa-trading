@@ -27,6 +27,10 @@ NAV y retorno también sin el interés del cash, y 60/40 sin interés (BO_202612
 del libro (CIOW_20261212_1).
 Cambios 1.7 (2026-12-15, aprobados por Gastón el 13-dic): comando regime con las definiciones fijas en params.regime_score
 (MAC_20261210_1) y comando risk que reproduce el cálculo de Market Risk con los supuestos en params.risk (RSK_20261211_2).
+Cambios 1.8 (2026-12-20): financiación de CFDs por instrumento medida en la cuenta (params.venues.<venue>.financing), cobrada también
+hasta el día de la salida, y financing_cum_usd en el NAV (EXT_20261213_2, aprobada por Gastón el 13-dic); rangos de sleeves con CP-1
+según el estado de las reglas que publica la capa de datos (BO_20261215_1); aviso cuando una barra provisoria cruza un stop, un target
+o una orden, sin ejecutar nada (BO_20261218_1); error explícito si un CFD usa la clave en pesos de un CEDEAR (EQ_20261216_1).
 
 Convenciones:
   qty en unidades del instrumento; valor = qty * px * multiplier (bonos y letras cotizan por 100 VN -> multiplier 0.01;
@@ -36,7 +40,7 @@ Convenciones:
 import argparse, csv, json, math, os, copy
 import datetime as dt
 
-ENGINE_VERSION = "1.7"
+ENGINE_VERSION = "1.8"
 DERIV = {"cfd", "fx_cfd"}
 EPS = 1e-9
 AR_CLASSES = {"stock_ar", "bond", "on", "letra"}  # riesgo Argentina por instrumento (charter sección 5), no por venue
@@ -118,8 +122,20 @@ class Params:
             return 0.0
         return float(self.venue(venue).get("conversion_ars", self.d["conversion_ars"]))
 
-    def financing_rate(self, venue, direction):
-        """Tasa anual de financiación overnight de un CFD (negativa = cobra). 0 si el venue es swap-free."""
+    def financing_entry(self, venue, margin_class=None, instrument=None):
+        """Financiación medida en la cuenta: la del instrumento; si no, la de su margin_class; si no, default. None si el venue no la trae."""
+        fz = self.venue(venue).get("financing")
+        if not fz:
+            return None
+        return next((fz[k] for k in (instrument, margin_class, "default") if k and isinstance(fz.get(k), dict)), {})
+
+    def financing_rate(self, venue, direction, margin_class=None, instrument=None):
+        """Tasa anual (base 360, como la usa el motor) de financiación overnight de un CFD: positiva = paga, negativa = cobra.
+        Manda la medida en la cuenta (venues.<venue>.financing); sin ella, 0 si el venue es swap-free o la tasa de referencia ± margen."""
+        e = self.financing_entry(venue, margin_class, instrument)
+        if e is not None:
+            r = float(e.get("largo_anual" if sgn(direction) > 0 else "corto_anual") or 0.0)
+            return r * 360.0 / float(self.venue(venue)["financing"].get("base_dias", 360))
         if self.venue(venue).get("swap_free"):
             return 0.0
         ref, spr = self.d["cfd_ref_rate"], self.d["cfd_financing_spread"]
@@ -164,6 +180,8 @@ class Prices:
         self.items = d.get("items", {})
         m = d.get("mep") or {}
         self.mep = m.get("value") if isinstance(m, dict) else m
+        self.mep_source = m.get("source") if isinstance(m, dict) else None
+        self.rules = d.get("rules")  # estado de las reglas (capa de datos): lo usa CP-1 para los rangos de sleeves
         self.mep_by_date = d.get("mep_by_date", {})
         self.asof = d.get("asof")
 
@@ -220,11 +238,11 @@ class Prices:
 
 
 # ---------------- costos ----------------
-def round_trip_cost(p, ac, ccy, liquid=False, horizon_days=0, direction="long", venue=None):
+def round_trip_cost(p, ac, ccy, liquid=False, horizon_days=0, direction="long", venue=None, margin_class=None, instrument=None):
     days = horizon_days or 90
     rt = 2 * (p.comm(ac, venue, days) + p.slip(ac, liquid, venue)) + 2 * p.conv(ccy, ac, venue)
     if ac in DERIV and horizon_days:
-        rt += max(0.0, p.financing_rate(venue, direction)) * float(horizon_days) / 360.0
+        rt += max(0.0, p.financing_rate(venue, direction, margin_class, instrument)) * float(horizon_days) / 360.0
     return rt
 
 
@@ -315,6 +333,7 @@ class Book:
         qty = min(qty, pos["qty"])
         if qty <= EPS:
             return
+        self.accrue_pos(pos, day)  # la financiación corre hasta el día de la salida, no hasta el último step
         mep = self.px.mep_for(day)
         fx = fxu(ccy, mep)
         notional = qty * px * m * fx
@@ -613,6 +632,7 @@ class Book:
         for ev in events:  # eventos fechados sin sesiones de precio
             if D(ev["date"]) <= asof:
                 self.apply_event(ev, applied)
+        self.alertas_provisorias([o for i, o in enumerate(st["pending_orders"]) if i not in filled], start_day)
         # 3) vencimiento de órdenes no llenadas
         keep = []
         for i, o in enumerate(st["pending_orders"]):
@@ -631,23 +651,73 @@ class Book:
             keep.append(o)
         st["pending_orders"] = keep
 
-    def accrue(self, nav_day):
-        st, p, e = self.st, self.p, self.st["engine"]
+    def alertas_provisorias(self, ordenes, start_day):
+        """Qué pasaría si la barra provisoria fuera la oficial: salidas de posiciones y llenado de límites y stops de entrada. Sólo avisa:
+        no cambia posiciones, órdenes, ledger ni NAV; el fill o la salida se registran con la barra oficial (charter secciones 7 y 10)."""
+        st, al = self.st, []
+
+        def provisorias(inst, obj):
+            rows, k = self.px._rows(inst, obj)
+            src = self.px.series(inst, obj)[1]
+            for r in rows:
+                if r.get("provisional") and r.get("c") is not None:
+                    v = {x: (float(r[x]) * k if r.get(x) is not None else None) for x in ("o", "h", "l", "c")}
+                    bar = {"o": v["o"] if v["o"] is not None else v["c"], "h": v["h"], "l": v["l"], "c": v["c"]} if v["h"] is not None and v["l"] is not None else None
+                    yield D(r["date"]), v["c"], bar, src
         for pos in st["positions"]:
-            if pos.get("closed") or pos["asset_class"] not in DERIV:
+            if pos.get("closed"):
                 continue
-            last = D(pos.get("last_fin_date") or pos["entry_date"])
-            days = (nav_day - last).days
-            if days <= 0:
+            for day, c, bar, src in provisorias(pos["instrument"], pos):
+                if day <= D(pos["entry_date"]) or day <= D(pos.get("last_eval", "1900-01-01")):
+                    continue
+                stop0 = pos.get("stop")
+                ex = self.eval_close(copy.deepcopy(pos), day, c, bar)  # sobre una copia: no toca la posición
+                if not ex:
+                    continue
+                s, u = sgn(pos["direction"]), pos["multiplier"] * fxu(pos["ccy"], self.px.mep_for(day))
+                motivo = "+".join(x[2] for x in ex)
+                al.append({"tipo": "salida_posible_con_barra_provisoria", "pos_id": pos["pos_id"], "idea_id": pos.get("idea_id"), "instrument": pos["instrument"],
+                           "fecha": str(day), "motivo": motivo, "nivel": stop0 if ex[-1][2] in ("stop", "breakeven") else None, "barra": bar or {"c": c}, "fuente": src,
+                           "qty": rnd(sum(x[0] for x in ex), 6), "px_estimado": rnd(ex[-1][1], 6),
+                           "pnl_salida_usd": rnd(sum(s * q * (px - pos["entry_px"]) * u for q, px, _ in ex)),
+                           "efecto_nav_usd": rnd(sum(s * q * (px - c) * u for q, px, _ in ex))})
+                self.out["warnings"].append("SALIDA POSIBLE con barra provisoria: %s del %s cruza %s (%s); salida estimada %.4f, %.2f USD contra la marca; se registra con la barra oficial"
+                                            % (pos["instrument"], day, stop0 if al[-1]["nivel"] is not None else "el objetivo o el plazo", motivo, ex[-1][1], al[-1]["efecto_nav_usd"]))
+                break
+        for o in ordenes:
+            if o.get("action") or str(o.get("type", "MKT")).upper() not in ("LMT", "STOP"):
                 continue
-            s = sgn(pos["direction"])
-            fx = fxu(pos["ccy"], self.px.mep)
-            notional = pos["qty"] * pos["last_px"] * pos["multiplier"] * fx
-            rate = p.financing_rate(pos.get("venue"), pos["direction"])
-            cost = notional * rate * days / 360.0
-            st["cash_usd"] -= cost
-            pos["financing_usd"] += cost
-            pos["last_fin_date"] = str(nav_day)
+            for day, c, bar, src in provisorias(o["instrument"], o):
+                if day < start_day(o) or (o.get("valid_until") and day > D(o["valid_until"])):
+                    continue
+                px = self.fill_price(o, c, bar)
+                if px is None:
+                    continue
+                al.append({"tipo": "fill_posible_con_barra_provisoria", "idea_id": o.get("idea_id"), "instrument": o["instrument"], "fecha": str(day), "nivel": o.get("price"),
+                           "barra": bar or {"c": c}, "fuente": src, "qty": o.get("qty"), "px_estimado": rnd(px, 6)})
+                self.out["warnings"].append("FILL POSIBLE con barra provisoria: %s del %s toca %s; se registra con la barra oficial" % (o["instrument"], day, o.get("price")))
+                break
+        self.out["alertas_provisorias"] = st["alertas_provisorias"] = al
+
+    def accrue_pos(self, pos, upto):
+        """Financiación de un CFD desde la última fecha cobrada hasta upto, sobre el nocional a la última marca."""
+        if pos["asset_class"] not in DERIV:
+            return
+        days = (upto - D(pos.get("last_fin_date") or pos["entry_date"])).days
+        if days <= 0:
+            return
+        notional = pos["qty"] * pos["last_px"] * pos["multiplier"] * fxu(pos["ccy"], self.px.mep)
+        cost = notional * self.p.financing_rate(pos.get("venue"), pos["direction"], pos.get("margin_class"), pos["instrument"]) * days / 360.0
+        self.st["cash_usd"] -= cost
+        pos["financing_usd"] += cost
+        pos["last_fin_date"] = str(upto)
+        e = self.st["engine"]
+        e["financing_cum_usd"] = float(e.get("financing_cum_usd") or 0.0) + cost
+
+    def accrue(self, nav_day):
+        for pos in self.st["positions"]:
+            if not pos.get("closed"):
+                self.accrue_pos(pos, nav_day)
 
     def accrue_cash(self, nav_day):
         """Interés del cash USD ocioso desde la última fecha, sobre el saldo previo a las operaciones del período."""
@@ -667,6 +737,32 @@ class Book:
                 self.out["audit"].append("interés cash %.2f USD (%d días)" % (amt, days))
         if not li or nav_day > D(li):
             e["last_interest_date"] = str(nav_day)
+
+
+def sleeve_ranges(reg, en_cash):
+    """Rangos de sleeves del régimen; con las reglas de tendencia en cash (charter sección 4, CP-1) los mínimos de los satélites pasan a 0 y
+    el máximo de cash a 100%. Los máximos de los satélites y el mínimo de cash siguen siendo los del régimen."""
+    r = {k: list(v) for k, v in reg["sleeves"].items()}
+    if en_cash:
+        for k in ("core", "tactical", "opportunistic"):
+            r[k][0] = 0
+        r["cash"][1] = 100
+    return r
+
+
+def rules_state(st, px, nav_day, out):
+    """Estado de las reglas de CP-1 (lrs_v1 y trend_multi_v1): el que trae prices.json (rules, capa de datos); si falta, el del estado anterior."""
+    ru = px.rules
+    if ru and ru.get("en_cash") is not None:
+        res = {"en_cash": bool(ru["en_cash"]), "asof": ru.get("asof"), "reglas": ru.get("cp1_reglas")}
+        if ru.get("asof") and (nav_day - D(ru["asof"])).days > 5:
+            out["warnings"].append("estado de las reglas del %s: más de 5 días" % ru["asof"])
+        return res
+    if st.get("rules_state"):
+        out["audit"].append("prices.json sin estado de las reglas: se usa el del %s" % st["rules_state"].get("asof"))
+        return st["rules_state"]
+    out["audit"].append("sin estado de las reglas (rules en engine/prices_universe.json): rangos de sleeves del régimen, sin CP-1")
+    return None
 
 
 def mark_and_metrics(st, p, px, asof, out):
@@ -741,8 +837,17 @@ def mark_and_metrics(st, p, px, asof, out):
     st["mep"] = px.mep
     st["exposures_pct"] = {k: {kk: pct(vv) for kk, vv in v.items()} for k, v in expo.items()}
     st["crypto_pct"], st["option_premium_pct"], st["margin_used_pct"] = pct(crypto), pct(opt_prem), pct(margin)
-    sl = {k: {"pct": pct(expo["by_sleeve"].get(k, 0.0)), "range": reg["sleeves"][k]} for k in ("core", "tactical", "opportunistic")}
-    sl["cash"] = {"pct": pct(max(0.0, st["cash_usd"])), "range": reg["sleeves"]["cash"]}
+    ru = rules_state(st, px, nav_day, out)
+    en_cash = bool(ru and ru["en_cash"])
+    rg = sleeve_ranges(reg, en_cash)
+    sl = {k: {"pct": pct(expo["by_sleeve"].get(k, 0.0)), "range": rg[k]} for k in ("core", "tactical", "opportunistic")}
+    sl["cash"] = {"pct": pct(max(0.0, st["cash_usd"])), "range": rg["cash"]}
+    if ru:
+        st["rules_state"] = ru
+        st["sleeves_note"] = "Rangos %s%s (motor %s, reglas al %s)" % (st.get("regime") or "NEUTRAL", " con CP-1: lrs_v1 y trend_multi_v1 en cash, mínimos de satélites en 0 y cash hasta 100%" if en_cash
+                                                                        else ": las reglas tienen posición, rigen los mínimos del régimen", ENGINE_VERSION, ru.get("asof"))
+    if px.mep is not None and px.mep_source:
+        st["mep_source"] = "%s (precios al %s)" % (px.mep_source, px.asof or asof)
     if expo["by_sleeve"].get("systematic"):
         sl["systematic"] = {"pct": pct(expo["by_sleeve"]["systematic"]), "range": [0, p.d["limits"].get("max_systematic_notional", 1.5) * 100], "nota": "nocional del núcleo por regla"}
     st["sleeves"] = sl
@@ -781,11 +886,13 @@ def mark_and_metrics(st, p, px, asof, out):
     pnl_day = nav - prev["nav"] if prev else nav - init
     icum = float(e.get("interest_cum_usd") or 0.0)
     st["interest_cum_usd"] = rnd(icum)
+    fcum = float(e.get("financing_cum_usd") or 0.0)
+    st["financing_cum_usd"] = rnd(fcum)
     st["nav_ex_interes_usd"] = rnd(nav - icum)
     st["pnl_total_ex_interes_pct"] = rnd((nav - icum) / init * 100 - 100, 2)
     out["nav"] = {"date": str(nav_day), "nav_usd": rnd(nav), "cash_usd": rnd(st["cash_usd"]), "pnl_day_usd": rnd(pnl_day),
                   "pnl_day_pct": rnd(pnl_day / (nav - pnl_day) * 100, 3) if nav - pnl_day else None,
-                  "pnl_cum_pct": st["pnl_total_pct"], "interest_cum_usd": rnd(icum), "nav_ex_interes_usd": rnd(nav - icum),
+                  "pnl_cum_pct": st["pnl_total_pct"], "financing_cum_usd": rnd(fcum), "interest_cum_usd": rnd(icum), "nav_ex_interes_usd": rnd(nav - icum),
                   "pnl_cum_ex_interes_pct": st["pnl_total_ex_interes_pct"], "peak_nav": st["peak_nav"], "dd_pct": st["dd_pct"],
                   "gross_pct": st["gross_pct"], "net_pct": st["net_pct"], "open_risk_pct": st["open_risk_pct"],
                   "by_sleeve": {k: v["pct"] for k, v in sl.items()}, "bench": bench, "regime": st.get("regime"),
@@ -880,7 +987,7 @@ def validate_idea(p, idea, prices=None):
     if g("rr") is not None and abs(float(g("rr")) - rr) > 0.15:
         W.append("rr declarado %s distinto del calculado %.2f" % (g("rr"), rr))
     hd = g("horizon_days") or 0
-    rt = round_trip_cost(p, ac, g("ccy"), g("liquid"), hd, g("direction", "long"), venue)
+    rt = round_trip_cost(p, ac, g("ccy"), g("liquid"), hd, g("direction", "long"), venue, g("margin_class"), g("instrument"))
     move = abs(T[0] - px) / px
     C.update(rt_cost_pct=rnd(rt * 100, 3), move_to_t1_pct=rnd(move * 100, 3), hurdle_mult=rnd(move / rt, 2) if rt else None,
              exit_policy=pol, family=p.family(tag))
@@ -902,6 +1009,9 @@ def validate_idea(p, idea, prices=None):
         W.append("opciones BYMA: multiplier esperado 100 (es %s)" % m)
     if ac in DERIV and not g("margin_class"):
         W.append("CFD sin margin_class")
+    fe = p.financing_entry(venue, g("margin_class"), g("instrument")) if ac in DERIV else None
+    if fe is not None and not fe.get("verificado"):
+        W.append("financiación de %s en %s sin verificar en la cuenta: el costo supone %.2f%% anual" % (g("margin_class") or ac, venue, p.financing_rate(venue, g("direction", "long"), g("margin_class"), g("instrument")) * 100))
     if ac == "cedear" and g("ccy") == "USD":
         df = g("d_factor")
         if df is None:
@@ -920,7 +1030,9 @@ def validate_idea(p, idea, prices=None):
                 E.append("el stop no corresponde al stop del subyacente convertido con d_factor")
     if prices is not None:
         d, last, src = prices.last(g("instrument"), idea)
-        if last:
+        if ac in DERIV and (prices.items.get(g("instrument")) or {}).get("ccy") == "ARS":
+            E.append("el instrument %s es la serie en pesos de BYMA: un CFD sobre una acción o ETF de EE.UU. se nombra con la clave de la capa de datos, %s.US" % (g("instrument"), g("instrument")))
+        elif last:
             dev = px / last - 1
             C.update(last_px=last, last_date=str(d), entry_vs_last_pct=rnd(dev * 100, 2))
             if abs(dev) > 0.30:
@@ -1014,7 +1126,7 @@ def cmd_size(a):
     fx = fxu(ccy, mep)
     unit = px * m * fx
     venue = idea.get("venue")
-    rt = round_trip_cost(p, ac, ccy, idea.get("liquid"), idea.get("horizon_days") or 0, idea.get("direction", "long"), venue)
+    rt = round_trip_cost(p, ac, ccy, idea.get("liquid"), idea.get("horizon_days") or 0, idea.get("direction", "long"), venue, idea.get("margin_class"), idea["instrument"])
     checks, warns, caps = [], [], {}
 
     def chk(name, value, limit, ok, hard=True):
@@ -1194,7 +1306,7 @@ def cmd_check(a):
     for k, v in (ex.get("by_sector") or {}).items():
         if k != "s/d":
             row("sector:" + k, v, L["max_sector"] * 100)
-    for k, rg in reg["sleeves"].items():
+    for k, rg in sleeve_ranges(reg, bool((st.get("rules_state") or {}).get("en_cash"))).items():
         v = (st.get("sleeves") or {}).get(k, {}).get("pct") or 0.0
         rows.append({"name": "sleeve:" + k, "value": v, "limit": rg, "util_pct": None,
                      "status": "ok" if rg[0] - EPS <= v <= rg[1] + EPS else "warn"})
@@ -1211,14 +1323,18 @@ def cmd_cost(a):
     px = float(entry.get("price") or idea.get("ref_px"))
     T = [float(t) for t in (idea.get("targets") or []) if t is not None]
     hd = idea.get("horizon_days") or 0
-    rt = round_trip_cost(p, idea["asset_class"], idea.get("ccy", "USD"), idea.get("liquid"), hd, idea.get("direction", "long"), idea.get("venue"))
+    mc, ins = idea.get("margin_class"), idea.get("instrument")
+    rt = round_trip_cost(p, idea["asset_class"], idea.get("ccy", "USD"), idea.get("liquid"), hd, idea.get("direction", "long"), idea.get("venue"), mc, ins)
     move = abs(T[0] - px) / px if T else None
     need = p.d["cost_hurdle_mult"] * rt
     alts = []
     for vn, v in (p.d.get("venues") or {}).items():
         for ac2 in v.get("serves", []):
             ccy2 = "ARS" if (ac2 in ("letra", "stock_ar") or (idea.get("ccy") == "ARS" and ac2 not in DERIV and ac2 != "crypto")) else "USD"
-            alts.append({"venue": vn, "asset_class": ac2, "rt_cost_pct": rnd(round_trip_cost(p, ac2, ccy2, idea.get("liquid"), hd, idea.get("direction", "long"), vn) * 100, 3)})
+            alts.append({"venue": vn, "asset_class": ac2, "rt_cost_pct": rnd(round_trip_cost(p, ac2, ccy2, idea.get("liquid"), hd, idea.get("direction", "long"), vn, mc, ins) * 100, 3)})
+            fe = p.financing_entry(vn, mc, ins) if ac2 in DERIV else None
+            if fe is not None and not fe.get("verificado"):
+                alts[-1]["financiacion_sin_verificar"] = True
     jdump({"rt_cost_pct": rnd(rt * 100, 3), "move_to_t1_pct": rnd(move * 100, 3) if move is not None else None,
            "hurdle_pct": rnd(need * 100, 3), "hurdle_ok": (move or 0) >= need,
            "exit_policy": p.policy_for(idea.get("strategy_tag"), idea.get("exit_policy")),
@@ -1819,13 +1935,15 @@ def cmd_replay(a):
          "valid_from": created, "valid_until": entry.get("valid_until") or str(D(created) + dt.timedelta(days=5)),
          "stop": idea.get("stop"), "targets": idea.get("targets"), "atr": idea.get("atr"), "lot": idea.get("lot", 1),
          "horizon_until": idea.get("horizon_until") or str(D(created) + dt.timedelta(days=hd)),
-         "strategy_tag": idea.get("strategy_tag"), "exit_policy": a.policy or idea.get("exit_policy"), "liquid": idea.get("liquid")}
+         "strategy_tag": idea.get("strategy_tag"), "exit_policy": a.policy or idea.get("exit_policy"), "liquid": idea.get("liquid"),
+         "venue": idea.get("venue"), "margin_class": idea.get("margin_class")}  # sin venue, los costos eran los genéricos y no los del libro
     st = {"cash_usd": 1e12, "positions": [], "pending_orders": [o], "engine": {}}
     out = {"ledger": [], "idea_updates": [], "closed": [], "expired_orders": [], "warnings": [], "audit": []}
     px = Prices({"items": {idea["instrument"]: {"closes": path, "ccy": idea.get("ccy", "USD"), "source": "replay"}}, "mep": {"value": mep}})
     asof = D(path[-1]["date"])
     bk = Book(st, p, px, out)
     bk.run([], asof)
+    bk.accrue(asof)
     res = {"engine_version": ENGINE_VERSION, "idea_id": idea.get("id"), "policy": p.policy_for(idea.get("strategy_tag"), o["exit_policy"]),
            "family": p.family(idea.get("strategy_tag"))}
     if out["closed"]:
@@ -1835,7 +1953,7 @@ def cmd_replay(a):
         c = path[-1]["c"]
         s = sgn(pos["direction"])
         unreal = s * pos["qty"] * (float(c) - pos["entry_px"]) * pos["multiplier"] * fxu(pos["ccy"], mep)
-        tot = pos["realized_usd"] + unreal
+        tot = pos["realized_usd"] + unreal - pos["financing_usd"]
         res.update(status="open_at_end", mark_px=c, pnl_usd=rnd(tot, 4), r_multiple=rnd(tot / pos["risk_init_usd"], 3) if pos["risk_init_usd"] else None)
     else:
         res.update(status="not_filled")
