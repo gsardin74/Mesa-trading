@@ -163,4 +163,26 @@ assert fl[0]["cagr_pct"] > fl[1]["cagr_pct"] > fl[2]["cagr_pct"] > fl[3]["cagr_p
 assert l1["neto_realista"]["forward"]["financiacion_usd"] > 0
 ru, _ = estrategias(-0.0012)
 assert ru["en_cash"] is True, ru
-print("capa de datos: 11 escenarios ok")
+# 12. FRED: con la clave se usa la API oficial; los faltantes (".") se saltean y un error no muestra la clave (ENG_20261220_1)
+os.environ["FRED_API_KEY"] = "clave-de-prueba"
+vistas = []
+
+
+def get_json_falso(u, **kw):
+    vistas.append(u)
+    return {"observations": [{"date": "2026-12-16", "value": "3.89"}, {"date": "2026-12-17", "value": "3.71"}, {"date": "2026-12-18", "value": "."}]}
+
+
+F.get_json = get_json_falso
+assert F.fred("BAMLH0A0HYM2") == [{"date": "2026-12-16", "v": 3.89}, {"date": "2026-12-17", "v": 3.71}] and vistas[0].startswith("https://api.stlouisfed.org/")
+
+
+def get_json_caido(u, **kw):
+    raise F.urllib.error.HTTPError(u, 400, "Bad Request clave-de-prueba", {}, None)
+
+
+F.get_json = get_json_caido
+F.MANIFEST.clear()
+assert F.source("fred:X", F.fred, "X") is None and "clave-de-prueba" not in json.dumps(F.MANIFEST) and "400" in F.MANIFEST["fred:X"]["error"], F.MANIFEST
+del os.environ["FRED_API_KEY"]
+print("capa de datos: 12 escenarios ok")

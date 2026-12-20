@@ -401,8 +401,28 @@ def d912_hist(kind, sym):
 FRED_START = "1990-01-01"  # historia larga para percentiles de 5 y 10 años y cash histórico de los backtests (RAT_20261215_1)
 
 
+def fred_api(sid, desde, key):
+    """API oficial de FRED (clave gratuita, secreto FRED_API_KEY del repo). Los errores no llevan la URL: la clave no puede quedar en
+    el manifest ni en los logs."""
+    u = "https://api.stlouisfed.org/fred/series/observations?series_id=%s&observation_start=%s&file_type=json&api_key=%s" % (sid, desde, key)
+    try:
+        obs = get_json(u, headers=UA_PLAIN, timeout=40).get("observations") or []
+    except HostDown:
+        raise
+    except Exception as e:  # noqa: BLE001
+        raise RuntimeError("API de FRED: %s %s" % (type(e).__name__, getattr(e, "code", ""))) from None
+    return [{"date": r["date"], "v": num(r.get("value"))} for r in obs if num(r.get("value")) is not None]
+
+
 def fred(sid, deep=False):
+    """Con FRED_API_KEY, la API oficial; sin la clave, el CSV público, que desde el 19-dic-2026 responde 403 a GitHub (ENG_20261220_1)."""
     cosd = FRED_START if deep else (TODAY - dt.timedelta(days=500)).isoformat()
+    key = os.environ.get("FRED_API_KEY", "").strip()
+    if key:
+        rows = fred_api(sid, cosd, key)
+        if not rows:
+            raise ValueError("sin datos")
+        return rows
     b = get("https://fred.stlouisfed.org/graph/fredgraph.csv?id=%s&cosd=%s" % (sid, cosd), headers=UA_PLAIN, timeout=60 if deep else 25, tries=2)
     rows = []
     for r in csv.DictReader(io.StringIO(b.decode())):
