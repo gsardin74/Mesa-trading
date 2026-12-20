@@ -6,6 +6,9 @@ Con el maestro pipeline/ar_instruments.json, las cotizaciones de data912 y el CE
 - Boncer cero cupón: tasa real (TEA y TEM) con el CER de 10 días hábiles antes de la liquidación;
 - inflación breakeven mensual entre cada Boncer y la tasa fija de vencimiento más cercano (hasta 45 días).
 
+Cada tasa mensual sale de dos maneras: con meses de 30 días (tem, la cotización de mercado de las Lecaps) y en doceavos de año
+(sufijo _365_12: (1 + TEA)^(1/12) − 1, meses de 365/12 días), la única convención de los insumos del carry (charter sección 14).
+
 Convenciones: liquidación T+1 hábil, ACT/365, precio de cotización como precio total (el cupón corrido de los
 soberanos es chico). Todo resultado lleva el precio usado y su fuente.
 """
@@ -14,6 +17,7 @@ import json
 import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+MES = 365 / 12  # doceavo de año: convención de los insumos del carry (AR_20261209_1, aprobada por Gastón el 15-dic-2026)
 
 
 def _d(s):
@@ -69,6 +73,7 @@ def build(quotes, cer_rows, today, holidays=()):
             q[s] = r
     settle = next_business(today, 1, holidays)
     out = {"settle": settle.isoformat(), "conventions": "T+1 hábil, ACT/365, precio de cotización (último; si no hay, punta vendedora)",
+           "conventions_mes": "tem, tem_real e infl_breakeven_mensual: meses de 30 días; los campos _365_12 (y meses_365_12): doceavos de año, la convención de los insumos del carry",
            "hard_dollar": [], "pesos_fixed": [], "pesos_cer": [], "breakevens": [], "warnings": []}
 
     def px(sym):
@@ -102,7 +107,8 @@ def build(quotes, cer_rows, today, holidays=()):
             continue
         g = float(i["redemption"]) / p
         out["pesos_fixed"].append({"ticker": t, "kind": i.get("kind"), "maturity": i["maturity"], "days": days, "px": p, "v": r.get("v"),
-                                   "redemption": i["redemption"], "tem": round(g ** (30 / days) - 1, 6), "tea": round(g ** (365 / days) - 1, 5),
+                                   "redemption": i["redemption"], "tem": round(g ** (30 / days) - 1, 6),
+                                   "tem_365_12": round(g ** (MES / days) - 1, 6), "meses_365_12": round(days / MES, 3), "tea": round(g ** (365 / days) - 1, 5),
                                    "tna": round((g - 1) * 365 / days, 5), "redemption_status": i.get("status", "verificado")})
     # pesos: CER cero cupón
     cer = {r["date"]: float(r["v"]) for r in cer_rows or [] if r.get("v") not in (None, "")}
@@ -127,7 +133,8 @@ def build(quotes, cer_rows, today, holidays=()):
         tech = 100 * cer_ref / float(i["cer_base"])
         rr = (tech / p) ** (365 / days) - 1
         out["pesos_cer"].append({"ticker": t, "maturity": i["maturity"], "days": days, "px": p, "v": r.get("v"), "valor_tecnico": round(tech, 4),
-                                 "tir_real": round(rr, 5), "tem_real": round((1 + rr) ** (30 / 365) - 1, 6)})
+                                 "tir_real": round(rr, 5), "tem_real": round((1 + rr) ** (30 / 365) - 1, 6),
+                                 "tem_real_365_12": round((1 + rr) ** (1 / 12) - 1, 6), "meses_365_12": round(days / MES, 3)})
     out["cer_ref"] = {"date": ref_date, "value": cer_ref}
     # breakevens fija / CER (vencimiento más cercano, hasta 45 días)
     for c in out["pesos_cer"]:
@@ -136,7 +143,8 @@ def build(quotes, cer_rows, today, holidays=()):
             continue
         f = min(cands, key=lambda f: abs((_d(f["maturity"]) - _d(c["maturity"])).days))
         out["breakevens"].append({"cer": c["ticker"], "fija": f["ticker"], "maturity_cer": c["maturity"], "maturity_fija": f["maturity"],
-                                  "infl_breakeven_mensual": round((1 + f["tem"]) / (1 + c["tem_real"]) - 1, 6)})
+                                  "infl_breakeven_mensual": round((1 + f["tem"]) / (1 + c["tem_real"]) - 1, 6),
+                                  "infl_breakeven_mensual_365_12": round((1 + f["tem_365_12"]) / (1 + c["tem_real_365_12"]) - 1, 6)})
     for k in ("hard_dollar", "pesos_fixed", "pesos_cer"):
         out[k].sort(key=lambda x: x["maturity"])
     return out

@@ -677,6 +677,52 @@ def last_two(rows, key="c"):
     return a, (round((a / b - 1) * 100, 3) if b else None), v[-1]["date"]
 
 
+def a3500_20r(rows, feriados, no_laborables=(), n=20):
+    """Freno (d) del carry: variación del A3500 en n ruedas (AR_20261211_2, aprobada por Gastón el 15-dic-2026). El día base es el
+    n-ésimo día hábil hacia atrás desde el último dato (lunes a viernes, sin feriados ni días no laborables: esos días no hay
+    rueda de cambios); si el A3500 de ese día no está publicado, se usa el último anterior."""
+    v = {r["date"]: float(r["v"]) for r in rows if r.get("v") not in (None, "")}
+    if not v:
+        return None
+    last, off = max(v), set(feriados or []) | set(no_laborables or [])
+    d, k = dt.date.fromisoformat(last), 0
+    while k < n:
+        d -= dt.timedelta(days=1)
+        if d.weekday() < 5 and d.isoformat() not in off:
+            k += 1
+    prev = [x for x in v if x <= d.isoformat()]
+    if not prev:
+        return None
+    b = max(prev)
+    return {"chg_pct": round((v[last] / v[b] - 1) * 100, 3), "date": last, "base_objetivo": d.isoformat(), "base_date": b, "base_px": v[b]}
+
+
+CHG_MISMATCH = []  # variaciones del proveedor que no concilian con los cierres de la capa de datos (esta corrida)
+
+
+def own_chg(sym, px, chg, session_date, bars, tol=0.1):
+    """Variación contra el cierre anterior de hist/us. Si la del proveedor difiere en más de tol puntos (p. ej. porque ajusta el cierre
+    previo por el dividendo del día), devuelve la propia y anota el caso; si no, deja la del proveedor (BO_20261218_2)."""
+    prev = [r for r in bars if r.get("c") not in (None, "") and session_date and r["date"] < session_date]
+    if not prev or chg is None or not px:
+        return chg, None
+    c0, d = float(prev[-1]["c"]), dt.date.fromisoformat(prev[-1]["date"])
+    mine = round((float(px) / c0 - 1) * 100, 3)
+    if abs(mine - float(chg)) <= tol:
+        return chg, None
+    impl = float(px) / (1 + float(chg) / 100)
+    rec = {"symbol": sym, "date": session_date, "chg_cierres_pct": mine, "chg_proveedor_pct": float(chg), "cierre_previo": c0,
+           "cierre_previo_proveedor": round(impl, 4), "diferencia_usd": round(c0 - impl, 4)}
+    d += dt.timedelta(days=1)
+    while d.weekday() >= 5:
+        d += dt.timedelta(days=1)
+    if d.isoformat() != session_date:  # feriado o una rueda que falta en la historia: no se puede decir cuál es la correcta
+        CHG_MISMATCH.append(dict(rec, nota="hay días hábiles entre el último cierre y la rueda: se publica la del proveedor"))
+        return chg, None
+    CHG_MISMATCH.append(dict(rec, nota="se publica la de los cierres (sólo precio); si la diferencia es positiva y chica, el proveedor descontó un dividendo del cierre previo"))
+    return mine, float(chg)
+
+
 def us_src(out, sym):
     """De dónde salió la última barra de hist/us."""
     return ((rjson(out, "hist/us_meta.json", {}) or {}).get(sym) or {}).get("src") or "nasdaq.com"
@@ -697,7 +743,10 @@ def build_latest(out, q, extra):
     # EE.UU.: ETFs y acciones (cotización Nasdaq en vivo si hay; si no, último cierre)
     for sym, qd in (extra.get("us_quotes") or {}).items():
         src = qd.get("src") or "nasdaq.com"
-        put(sym, qd["px"], qd.get("chg_pct"), "USD", src + " (cierre)" if qd.get("session_closed") else src)
+        ch_, prov_ = own_chg(sym, qd["px"], qd.get("chg_pct"), qd.get("session_date"), rcsv(out, "hist/us/%s.csv" % sym)[-10:])
+        put(sym, qd["px"], ch_, "USD", src + " (cierre)" if qd.get("session_closed") else src)
+        if prov_ is not None:
+            L[sym]["chg_proveedor_pct"] = prov_
         if qd.get("ts_src"):
             L[sym]["ts_src"] = str(qd["ts_src"])[:40]
         if qd.get("ext_px") is not None:
@@ -860,6 +909,11 @@ def build_latest(out, q, extra):
             a = float(ser[-1]["v"])
             ch = (a / float(ser[-2]["v"]) - 1) * 100 if len(ser) > 1 and float(ser[-2]["v"]) else None
             put(name, a, ch, "ARS" if name == "A3500" else None, "BCRA API", ser[-1]["date"], unit)
+    nl = (rjson(out, "hist/no_laborables_ar.json", {}) or {}).get("dates") or []
+    a20 = a3500_20r(rcsv(out, "hist/bcra/a3500.csv"), rjson(out, "hist/feriados_ar.json", []) or [], nl)
+    if a20:
+        put("A3500_CHG_20R", a20["chg_pct"], None, None, "calculado (BCRA A3500, 20 ruedas hábiles; charter sección 14)", a20["date"], "%")
+        L["A3500_CHG_20R"].update({k: a20[k] for k in ("base_date", "base_objetivo", "base_px")})
     b = (q or {}).get("ar_bonds") or {}
     for sym in ("AL30D", "GD30D", "GD35D", "GD41D", "AE38D", "GD46D"):
         r = b.get(sym)
@@ -1300,6 +1354,7 @@ def main():
                                  "failed_this_run": sorted(k for k, v in real.items() if not v.get("ok")),
                                  "stale_sources": stale,
                                  "lagging": lagging,
+                                 "chg_mismatch": CHG_MISMATCH,
                                  "no_history_in_source": [k.split(":", 1)[1] for k in nohist] if a.mode == "full" else prev_manifest.get("no_history_in_source", []),
                                  "suspect_splits": SUSPECT if a.mode == "full" else prev_manifest.get("suspect_splits", []),
                                  "last_full": STAMP if a.mode == "full" else prev_manifest.get("last_full"),

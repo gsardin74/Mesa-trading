@@ -97,4 +97,70 @@ assert "sa_hist:SPY" in json.load(open(o + "/manifest.json"))["failed_sources"]
 # 6. en vivo: sin Nasdaq hay precio de EE.UU.
 F, o, c = run(dt.datetime(2026, 12, 18, 16, 0, tzinfo=U), "mudo", mode="live")
 assert json.load(open(o + "/latest.json"))["items"]["QQQ"]["src"] == "stockanalysis.com"
-print("capa de datos: 6 escenarios ok")
+# 7. freno cambiario del carry: 20 ruedas hábiles sin feriados ni no laborables, último valor publicado si falta el día base
+#    (AR_20261211_2; la prueba aprobada en la tarjeta: con datos al 11-dic, +5,42% con base 5-nov)
+A35 = {"2026-11-04": 1548.4941, "2026-11-05": 1545.3974, "2026-11-11": 1547.9128, "2026-11-12": 1544.432, "2026-11-13": 1547.0336,
+       "2026-12-04": 1619.0835, "2026-12-09": 1624.4364, "2026-12-10": 1628.0915, "2026-12-11": 1629.1393}
+FER, NL = ["2026-11-09", "2026-11-23", "2026-12-08"], ["2026-12-07"]
+r = F.a3500_20r([{"date": d, "v": str(v)} for d, v in A35.items()], FER, NL)
+assert r["base_objetivo"] == "2026-11-10" and r["base_date"] == "2026-11-05" and abs(r["chg_pct"] - 5.42) < 0.005, r
+assert F.a3500_20r([], FER, NL) is None
+# 8. variación de un ETF el día que corta dividendo: se publica la de los cierres y queda anotada (BO_20261218_2)
+B = [{"date": "2026-12-16", "c": "696.15"}, {"date": "2026-12-17", "c": "719.14"}, {"date": "2026-12-18", "c": "727.37"}]
+F.CHG_MISMATCH.clear()
+assert F.own_chg("SPY", 727.37, 1.47, "2026-12-18", B) == (1.144, 1.47) and abs(F.CHG_MISMATCH[0]["diferencia_usd"] - 2.31) < 0.05, F.CHG_MISMATCH
+assert F.own_chg("QQQ", 677.80, 1.56, "2026-12-18", [{"date": "2026-12-17", "c": "667.39"}]) == (1.56, None) and len(F.CHG_MISMATCH) == 1
+assert F.own_chg("SPY", 727.37, 1.47, "2026-12-18", B[:1]) == (1.47, None) and "días hábiles" in F.CHG_MISMATCH[1]["nota"]  # falta una rueda: no se pisa
+# 9. split 2:1 de los SPDR sectoriales en BYMA (BO_20261216_1)
+UNI = json.load(open(os.path.join(HERE, "pipeline", "universe.json")))["corporate_actions"]["splits"]
+X = [dict(date=d, o=c, h=c, l=c, c=c, v=10) for d, c in (("2025-12-03", 69325.0), ("2025-12-04", 69450.0), ("2025-12-05", 34920.0), ("2025-12-09", 34420.0))]
+y = F.adjust_splits(X, UNI["XLE"])
+assert [r["c"] for r in y] == [34662.5, 34725.0, 34920.0, 34420.0] and F.adjust_splits(y, UNI["XLE"]) == y
+# 10. curvas en pesos: la tasa en doceavos de año es (1 + TEA)^(1/12) − 1 y la de 30 días no cambia (AR_20261209_1)
+spec = importlib.util.spec_from_file_location("ar_curves_t", os.path.join(HERE, "pipeline", "ar_curves.py"))
+C = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(C)
+cv = C.build({"ar_notes": {"T30A7": {"symbol": "T30A7", "c": 143.42, "v": 1}}, "ar_bonds": {"TZXA7": {"symbol": "TZXA7", "c": 132.3, "v": 1}}},
+             [{"date": "2026-12-03", "v": "882.13642360883"}], dt.date(2026, 12, 20), tuple(FER + NL))
+f, c_, b_ = cv["pesos_fixed"][0], cv["pesos_cer"][0], cv["breakevens"][0]
+assert f["tem"] == 0.021607 and abs((1 + f["tea"]) ** (1 / 12) - 1 - f["tem_365_12"]) < 2e-6 and f["tem_365_12"] > f["tem"], f
+assert abs((1 + c_["tir_real"]) ** (1 / 12) - 1 - c_["tem_real_365_12"]) < 2e-6, c_
+assert abs((1 + f["tem_365_12"]) / (1 + c_["tem_real_365_12"]) - 1 - b_["infl_breakeven_mensual_365_12"]) < 2e-6, b_
+
+
+# 11. estrategias: estado de las reglas para CP-1 y núcleo con financiación real, sin tocar la curva registrada
+def estrategias(drift):
+    import random
+    random.seed(3)
+    out = tempfile.mkdtemp()
+    os.makedirs(out + "/hist/us")
+    os.makedirs(out + "/engine")
+    dias = [(dt.date(2026, 12, 18) - dt.timedelta(days=i)).isoformat() for i in range(1200) if (dt.date(2026, 12, 18) - dt.timedelta(days=i)).weekday() < 5][::-1]
+    for s in ("SPY", "QQQ"):
+        px = 100.0
+        with open(out + "/hist/us/%s.csv" % s, "w") as fh:
+            fh.write("date,o,h,l,c,v\n")
+            for d in dias:
+                px *= 1 + drift + random.gauss(0, 0.006)
+                fh.write("%s,%.4f,%.4f,%.4f,%.4f,1\n" % (d, px, px, px, px))
+    json.dump({"items": {}}, open(out + "/engine/prices_universe.json", "w"))
+    cfg = json.load(open(os.path.join(HERE, "pipeline", "strategies.json")))
+    cfg["strategies"] = [x for x in cfg["strategies"] if x["id"] in ("lrs_v1", "lrs_v2", "trend_multi_v1")]
+    json.dump(cfg, open(out + "/cfg.json", "w"))
+    import subprocess
+    r = subprocess.run([sys.executable, os.path.join(HERE, "pipeline", "strategies.py"), "--data", out, "--engine", os.path.join(HERE, "engine.py"),
+                        "--params", os.path.join(HERE, "params.json"), "--config", out + "/cfg.json"], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return json.load(open(out + "/engine/prices_universe.json"))["rules"], json.load(open(out + "/strategies/lrs_v1.json"))
+
+
+ru, l1 = estrategias(0.0012)
+
+assert ru["en_cash"] is False and ru["reglas"]["lrs_v1"]["en_cash"] is False, ru
+fl = l1["neto_realista"]["filas"]
+assert fl[0]["cagr_pct"] == l1["backtest"]["cagr_pct"] and fl[0]["financiacion_usd"] == 0, fl[0]  # sin financiación reproduce la regla registrada
+assert fl[0]["cagr_pct"] > fl[1]["cagr_pct"] > fl[2]["cagr_pct"] > fl[3]["cagr_pct"] and any(x["financiacion"].startswith("swap") for x in fl), fl
+assert l1["neto_realista"]["forward"]["financiacion_usd"] > 0
+ru, _ = estrategias(-0.0012)
+assert ru["en_cash"] is True, ru
+print("capa de datos: 11 escenarios ok")

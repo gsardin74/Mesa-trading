@@ -195,7 +195,13 @@
  ],
  "corporate_actions": {
   "_doc": "Splits de BYMA que data912 no ajusta. [fecha del primer precio post-split, ratio]. El ajuste es idempotente: sólo se aplica si el salto sigue en la serie. Agregar acá lo que manifest.suspect_splits marque, verificado con BYMA o el emisor.",
+  "_spdr_2025": "State Street dividió 2:1 XLE, XLK, XLU, XLB y XLY, vigente desde el 2025-12-05 (Business Wire, 20-nov-2025; BO_20261216_1). Los CEDEARs conservan el ratio: el precio en pesos cae a la mitad.",
   "splits": {
+   "XLE": [["2025-12-05", 2]],
+   "XLK": [["2025-12-05", 2]],
+   "XLU": [["2025-12-05", 2]],
+   "XLB": [["2025-12-05", 2]],
+   "XLY": [["2025-12-05", 2]],
    "YPFD": [
     [
      "2026-08-03",

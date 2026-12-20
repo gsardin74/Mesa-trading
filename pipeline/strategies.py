@@ -273,8 +273,10 @@ def cost_frac(sid, sym):
 
 
 # ---------------- simulador ----------------
-def simulate(sid, st, cal, start=None, diag=None, rf_out=None):
-    """rf_out (lista): recibe (fecha, rendimiento del cash de ese período) para medir el Sharpe sobre el cash usado."""
+def simulate(sid, st, cal, start=None, diag=None, rf_out=None, fin=None, cash_zero=False):
+    """rf_out (lista): recibe (fecha, rendimiento del cash de ese período) para medir el Sharpe sobre el cash usado.
+    fin(activo, fecha) -> tasa anual y cash_zero sólo se usan para la sensibilidad a costos reales (neto_realista, EXT_20261213_2):
+    cargo diario sobre el nocional al cierre anterior, los 365 días, y cash sin interés. Sin ellos, la regla registrada."""
     fn = RULES[sid][0]
     st = dict(st)
     st["hold"] = {}
@@ -293,11 +295,15 @@ def simulate(sid, st, cal, start=None, diag=None, rf_out=None):
             continue
         if not started:
             started, prev_day = True, day
+        if fin and prev_day and qty:
+            cargo = sum(abs(q) * last_px.get(s, 0) * fin(s, prev_day) for s, q in qty.items()) * (dt.date.fromisoformat(day) - dt.date.fromisoformat(prev_day)).days / 365.0
+            cash -= cargo
+            st["diag"]["financing_usd"] = st["diag"].get("financing_usd", 0.0) + cargo
         for s in st["assets"]:
             b = st["px"][s].get(day)
             if b:
                 last_px[s] = b["c"]
-        rate = CASH_RATE if start else cash_rate_bt(prev_day)
+        rate = 0.0 if cash_zero else CASH_RATE if start else cash_rate_bt(prev_day)
         frac = rate * (dt.date.fromisoformat(day) - dt.date.fromisoformat(prev_day)).days / 365.0 if prev_day else 0.0
         if prev_day and cash > 0:
             cash += cash * frac
@@ -368,6 +374,56 @@ def metrics(nav_hist, trades, rf=None):
             "kurt": round(ku, 3) if ku is not None else None,
             "maxdd_pct": round(mdd * 100, 2), "trades": len(trades), "trades_per_year": round(len(trades) / yrs, 1) if yrs >= 0.25 else None,
             "costs_usd": round(sum(t["cost_usd"] for t in trades), 2)}
+
+
+# ---------------- sensibilidad del núcleo a la financiación real (EXT_20261213_2, aprobada por Gastón el 13-dic) ----------------
+NETO_IDS = ("lrs_v1", "lrs_v2")
+CFD_DE = {"SPY": "US500", "QQQ": "USTEC"}  # activo de la regla -> símbolo del CFD que se opera en Exness
+
+
+def neto_realista(sid, st, cal, fwd, bt_rf):
+    """La misma regla (señal, ejecución, banda y costos) con financiación del CFD de 0, 4, 8 y 12% anual y con el swap de la
+    cuenta de Gastón (params.venues.Exness.financing) de dos maneras: la tasa de hoy fija en todo el período (castiga de más a los
+    años de tasas bajas) y letras a 3 meses + el margen que paga hoy; además, con el cash sin interés. No cambia ni reemplaza el backtest ni el
+    registro forward de la regla, y no suma pruebas al Deflated Sharpe: es una cuenta de costos. Criterio fijado el 2026-12-13:
+    si el retorno anual queda más de 1 punto debajo del 50/50 comprado y mantenido, el núcleo vuelve a revisión con Gastón."""
+    fz = P.venue("Exness").get("financing") or {}
+    cuenta = {s: float((fz.get(CFD_DE.get(s)) or {}).get("largo_anual") or 0.0) for s in st["assets"]}
+    rf, filas = dict(bt_rf), []
+    casos = [("%d%% anual" % x, (lambda s, d, r=x / 100: r) if x else None, False) for x in (0, 4, 8, 12)]
+    fija = lambda s, d: cuenta.get(s, 0.0)
+    if any(cuenta.values()):
+        txt = ", ".join("%s %.2f%%" % (CFD_DE[s], cuenta[s] * 100) for s in st["assets"])
+        hoy = cash_rate_bt(str(fz.get("fecha") or cal[-1]))
+        margen = {s: cuenta[s] - hoy for s in st["assets"]}
+        var = lambda s, d: cash_rate_bt(d) + margen[s]
+        casos += [("swap de la cuenta, tasa de hoy fija (%s)" % txt, fija, False),
+                  ("swap de la cuenta, letras + %.1f puntos" % (sum(margen.values()) / len(margen) * 100), var, False),
+                  ("swap de la cuenta, letras + %.1f puntos" % (sum(margen.values()) / len(margen) * 100), var, True)]
+    hist0 = None
+    for nombre, fin, cz in casos:
+        dg = {}
+        h, tr, _, _ = simulate(sid, st, cal, diag=dg, fin=fin, cash_zero=cz)
+        hist0 = hist0 or h
+        m = metrics(h, tr, rf)
+        filas.append({"financiacion": nombre, "cash": "sin interés" if cz else "letras a 3 meses", "cagr_pct": m.get("cagr_pct"), "maxdd_pct": m.get("maxdd_pct"),
+                      "vol_pct": m.get("vol_pct"), "sharpe": m.get("sharpe"), "financiacion_usd": round(dg.get("financing_usd", 0.0), 2)})
+    ds = [d for d, _ in hist0 if all(d in st["px"][s] for s in st["assets"])]
+    bh = [(d, INIT * sum(st["px"][s][d]["c"] / st["px"][s][ds[0]]["c"] for s in st["assets"]) / len(st["assets"])) for d in ds]
+    mb = metrics(bh, [], rf)
+    lim = round(mb["cagr_pct"] - 1.0, 2)
+    for f in filas:
+        f["vs_comprado_pp"] = round(f["cagr_pct"] - mb["cagr_pct"], 2)
+        f["criterio_superado"] = f["cagr_pct"] < lim
+    dg = {}
+    fh, ft, _, _ = simulate(sid, st, cal, start=fwd, diag=dg, fin=fija, cash_zero=True)
+    return {"nota": "sensibilidad a costos; no es una regla nueva ni reemplaza el backtest o el forward registrados",
+            "fuente_swap": fz.get("source"), "swap_cuenta_pct_anual": {CFD_DE[s]: round(v * 100, 2) for s, v in cuenta.items()}, "filas": filas,
+            "comprado_y_mantenido_50_50": {"cagr_pct": mb["cagr_pct"], "maxdd_pct": mb["maxdd_pct"], "vol_pct": mb["vol_pct"], "sharpe": mb["sharpe"], "nota": "sin dividendos ni costos"},
+            "criterio": {"texto": "retorno anual más de 1 punto debajo del 50/50 comprado y mantenido: el núcleo vuelve a revisión con Gastón (aprobado el 2026-12-13)",
+                         "umbral_cagr_pct": lim, "superado_con_swap_de_la_cuenta": all(f["criterio_superado"] for f in filas if f["financiacion"].startswith("swap")) if any(cuenta.values()) else None},
+            "forward": {"desde": fwd, "hasta": fh[-1][0] if fh else None, "total_pct": round((fh[-1][1] / INIT - 1) * 100, 3) if fh else None,
+                        "financiacion_usd": round(dg.get("financing_usd", 0.0), 2), "trades": len(ft), "supuesto": "swap de la cuenta y cash sin interés"}}
 
 
 def weekly(nav_hist):
@@ -468,6 +524,27 @@ def forward_log(sid, rec, fw, st, last_day, kind=None):
             "nota": "re-simulado contra registrado (NAV, tolerancia USD 0,01); el registro no se reescribe; un día con barra provisoria o sin MEP del día se registra con la oficial"}
 
 
+CP1_REGLAS = ("lrs_v1", "trend_multi_v1")  # charter sección 4, reglas en cash
+
+
+def publicar_estado_reglas(recs):
+    """Agrega a engine/prices_universe.json el estado de las reglas (posiciones y próximo objetivo) para que el motor calcule los
+    rangos de sleeves con CP-1 sin que nadie los corrija a mano (BO_20261215_1). En cash = sin posiciones en el registro forward."""
+    p = os.path.join(A.data, "engine", "prices_universe.json")
+    try:
+        d = json.load(open(p))
+    except (OSError, ValueError):
+        return None
+    reglas = {sid: {"asof": r["asof"], "en_cash": not r["positions_now"], "target_next": r["target_next"], "status": r["status"]} for sid, (r, _) in recs.items()}
+    if not all(x in reglas for x in CP1_REGLAS):
+        return None
+    d["rules"] = {"cp1_reglas": list(CP1_REGLAS), "en_cash": all(reglas[x]["en_cash"] for x in CP1_REGLAS),
+                  "asof": min(reglas[x]["asof"] for x in CP1_REGLAS), "reglas": reglas}
+    with open(p, "w") as f:
+        json.dump(d, f, ensure_ascii=False, separators=(",", ":"))
+    return d["rules"]
+
+
 def main():
     bench = load_asset("SPY", "us")
     os.makedirs(os.path.join(A.data, "strategies"), exist_ok=True)
@@ -521,6 +598,8 @@ def main():
             rec["var_cap"] = {"params": cfg.get("params"), "now": now_diag.get("last"),
                               "backtest": {"dias_con_senal": bt_diag.get("signal_days", 0), "dias_con_tope": bt_diag.get("capped_days", 0)},
                               "forward": {"dias_con_senal": fw_diag.get("signal_days", 0), "dias_con_tope": fw_diag.get("capped_days", 0)}}
+        if sid in NETO_IDS:
+            rec["neto_realista"] = neto_realista(sid, st, cal, fwd, bt_rf)
         rec["_fw_trades_all"] = fw_trades
         rec["forward_check"] = forward_log(sid, rec, fw, st, last_day, kind)
         rec.pop("_fw_trades_all")
@@ -544,11 +623,14 @@ def main():
         index.append({k: rec[k] for k in ("id", "name", "status", "status_note", "family", "freq", "venue", "rule", "asof", "forward_start", "forward_base",
                                           "backtest", "forward", "positions_now", "signal_now", "missing", "dsr_backtest", "dsr_forward", "forward_check")} |
                      ({"var_cap": rec["var_cap"]} if "var_cap" in rec else {}) |
+                     ({"neto_realista": rec["neto_realista"]} if "neto_realista" in rec else {}) |
                      {"forward_cum_pct": rec["forward_curve"][-1][1] if rec["forward_curve"] else 0.0,
                       "bench_cum_pct": rec["forward_bench"][-1][1] if rec["forward_bench"] else 0.0, "bench_name": rec["backtest_bench_name"]})
         print(sid, "bt", rec["backtest"].get("cagr_pct"), "sharpe", rec["backtest"].get("sharpe"), "dd", rec["backtest"].get("maxdd_pct"),
               "dsr", (rec["dsr_backtest"] or {}).get("dsr"), "| fwd", rec["forward_curve"][-1] if rec["forward_curve"] else None,
               "| registro", rec["forward_check"]["registros"], "ok" if rec["forward_check"]["ok"] else "DIFERENCIAS")
+    er = publicar_estado_reglas(recs)
+    print("estado de las reglas en prices_universe:", (er or {}).get("en_cash"), (er or {}).get("asof"))
     order = {c["id"]: k for k, c in enumerate(CFG["strategies"])}
     index.sort(key=lambda x: order.get(x["id"], 99))
     with open(os.path.join(A.data, "strategies", "index.json"), "w") as f:
