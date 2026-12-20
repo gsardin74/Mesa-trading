@@ -1,5 +1,5 @@
 {
- "version": "1.1",
+ "version": "1.2",
  "initial_capital": 10000,
  "inception": "2026-12-07",
  "commission": {
@@ -354,7 +354,42 @@
     "cfd": 0.0003,
     "fx_cfd": 0.0001
    },
-   "swap_free": true,
+   "swap_free": false,
+   "financing": {
+    "US500": {
+     "largo_anual": 0.0761,
+     "corto_anual": 0.0,
+     "swap_largo_puntos": -151.6,
+     "swap_corto_puntos": 0,
+     "punto_supuesto": 0.01,
+     "precio_ref": 7273.9,
+     "verificado": true
+    },
+    "USTEC": {
+     "largo_anual": 0.0775,
+     "corto_anual": 0.0,
+     "swap_largo_puntos": -591.6,
+     "swap_corto_puntos": 0,
+     "punto_supuesto": 0.01,
+     "precio_ref": 27861.7,
+     "verificado": true
+    },
+    "index_us": {
+     "largo_anual": 0.0775,
+     "corto_anual": 0.0,
+     "verificado": false,
+     "nota": "otros índices de EE.UU. (US30): sin captura propia; se usa la mayor de las dos medidas"
+    },
+    "default": {
+     "largo_anual": 0.0,
+     "corto_anual": 0.0,
+     "verificado": false,
+     "nota": "acciones, otros índices, metales, energía, FX y cripto: swap sin verificar en la cuenta; se mantiene el supuesto 0 hasta que Gastón decida EQ_20261216_2"
+    },
+    "base_dias": 365,
+    "fecha": "2026-12-13",
+    "source": "Especificación de US500 y USTEC en el terminal MT5 de la cuenta Exness de Gastón (capturas del 13-dic-2026, EXT_20261213_2): swap largo por noche en puntos, 7 noches por semana (triple el viernes). Tasa anual = puntos × punto × 365 / precio, con punto 0,01 (inferido: los dos índices dan casi la misma tasa, ≈ letras + 3,3 puntos) y precios del 18-dic (S&P ≈ SPY × 10; Nasdaq 100 ≈ QQQ × 41,1). Reverificar cada trimestre"
+   },
    "margin_rate": {
     "index_us": 0.0025,
     "index": 0.005,
@@ -365,7 +400,7 @@
     "crypto": 0.01,
     "default": 0.01
    },
-   "source": "Cuenta Standard: sin comisión (spread); swap-free en índices, acciones, cripto y oro según nivel de la cuenta; 1:400 fijo en US30/US500/USTEC. Confirmar swap y tamaño de contrato en la plataforma"
+   "source": "Cuenta Standard: sin comisión (spread); NO es swap-free en índices (ver financing); en acciones, cripto, oro y FX el swap está sin verificar; 1:400 fijo en US30/US500/USTEC; volumen mínimo US500 0,14 y USTEC 0,05 lotes. Falta el tamaño de contrato"
   },
   "Pepperstone": {
    "type": "cfd",
