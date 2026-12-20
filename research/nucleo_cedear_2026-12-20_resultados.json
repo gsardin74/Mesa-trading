@@ -1,0 +1,52 @@
+{
+ "_doc": "Núcleo sin apalancar con CEDEARs (lrs_v3), registrado y calculado el 2026-12-20 con pipeline/strategies.py (commit base ea65624) por la decisión de Gastón en CIOW_20261219_1 (núcleo con capital, sin CFD ni financiación). Regla: señal de lrs_v1 a 1x (0,5 del capital por índice con señal), tope de VaR de lrs_v2, costos de CEDEAR en Cocos (≈0,82% por lado). Gastón lo descartó el mismo día al ver el resultado y eligió el 50/50 comprado y mantenido (nucleo_bh_v1). Cuenta como prueba para el Deflated Sharpe.",
+ "codigo": "w_lrs_cash(st, day) = _var_cap(st, day, {s: v * (0.5 / 0.75) for s, v in w_lrs(st, day).items()}); COST_KEY = ('cedear', 'Cocos', 'USD')",
+ "backtest": {
+  "from": "2016-12-05",
+  "to": "2026-12-18",
+  "years": 10.03,
+  "total_pct": 82.0,
+  "cagr_pct": 6.15,
+  "vol_pct": 13.82,
+  "sharpe": 0.31,
+  "cash_ann_pct": 2.59,
+  "n_obs": 2523,
+  "per_year": 251.4,
+  "sr_period": 0.01981,
+  "skew": -0.8,
+  "kurt": 6.875,
+  "maxdd_pct": -27.62,
+  "trades": 117,
+  "trades_per_year": 11.7,
+  "costs_usd": 4899.86,
+  "cash": "letras a 3 meses (FRED DGS3MO) sin spread; antes del primer dato, 3.0%",
+  "interest_usd": 688.8
+ },
+ "var_cap": {
+  "params": {
+   "var_limit": 0.035,
+   "z": 1.645,
+   "lambda": 0.94,
+   "min_obs": 250
+  },
+  "now": {
+   "date": "2026-12-18",
+   "target_pct": 0.0,
+   "scale": null
+  },
+  "backtest": {
+   "dias_con_senal": 1932,
+   "dias_con_tope": 5
+  },
+  "forward": {
+   "dias_con_senal": 0,
+   "dias_con_tope": 0
+  }
+ },
+ "comparacion": {
+  "lrs_v2_cagr_pct": 14.39,
+  "lrs_v2_costos_usd": 411.75,
+  "bh_50_50_cagr_pct": 16.31,
+  "bh_50_50_maxdd_pct": -31
+ }
+}

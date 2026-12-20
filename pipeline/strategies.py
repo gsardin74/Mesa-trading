@@ -204,8 +204,19 @@ def w_lrs_var(st, day):
     """lrs_v2 (registrada 2026-12-13, CP-2 opción A): la señal de lrs_v1 con tope de VaR 95% a 1 día del núcleo solo.
     Nocional compatible total = var_limit / (z × σ), σ = EWMA de la canasta con los pesos de la señal; si el objetivo total
     lo supera, los dos índices se escalan en la misma proporción. Sin σ (menos de 250 retornos), sin posición."""
+    return _var_cap(st, day, w_lrs(st, day))
+
+
+def w_bh(st, day):
+    """nucleo_bh_v1 (registrada 2026-12-20, CIOW_20261219_1, decisión de Gastón): 50/50 S&P 500 y Nasdaq 100 comprado y
+    mantenido, sin apalancar, con CEDEARs especie D (SPYD y QQQD) en Cocos. Siempre invertido; rebalanceo con la banda de
+    params.band (4% del capital del núcleo = 2 puntos del NAV del libro con el núcleo en 50%)."""
+    return {s: 0.5 for s in st["assets"]}
+
+
+def _var_cap(st, day, w):
+    """Tope de VaR 95% a 1 día del núcleo solo (charter sección 4) sobre los pesos w de la señal."""
     c = st["cfg"]["params"]
-    w = w_lrs(st, day)
     dg = st.setdefault("diag", {})
     if not w:
         dg["last"] = {"date": day, "target_pct": 0.0, "scale": None}
@@ -260,9 +271,9 @@ def w_armom(st, day):
     return {s: 1 / 3 for s in top}
 
 
-RULES = {"lrs_v1": (w_lrs, {}, "us"), "lrs_v2": (w_lrs_var, {}, "us"), "trend_multi_v1": (w_trend, {"BTC": "crypto"}, "us"), "rsi2_us_v1": (w_rsi2, {}, "us"), "sector_mom_v1": (w_sector, {}, "us"),
+RULES = {"lrs_v1": (w_lrs, {}, "us"), "lrs_v2": (w_lrs_var, {}, "us"), "nucleo_bh_v1": (w_bh, {}, "us"), "trend_multi_v1": (w_trend, {"BTC": "crypto"}, "us"), "rsi2_us_v1": (w_rsi2, {}, "us"), "sector_mom_v1": (w_sector, {}, "us"),
          "crypto_trend_v1": (w_crypto, {}, "crypto"), "ar_mom_v1": (w_armom, {}, "ar_usd")}
-COST_KEY = {"lrs_v1": lambda s: ("cfd", "Exness", "USD"), "lrs_v2": lambda s: ("cfd", "Exness", "USD"), "trend_multi_v1": lambda s: ("crypto", "Binance", "USD") if s == "BTC" else ("cedear", "Cocos", "USD"),
+COST_KEY = {"lrs_v1": lambda s: ("cfd", "Exness", "USD"), "lrs_v2": lambda s: ("cfd", "Exness", "USD"), "nucleo_bh_v1": lambda s: ("cedear", "Cocos", "USD"), "trend_multi_v1": lambda s: ("crypto", "Binance", "USD") if s == "BTC" else ("cedear", "Cocos", "USD"),
             "rsi2_us_v1": lambda s: ("cfd", "Exness", "USD"), "sector_mom_v1": lambda s: ("cedear", "Cocos", "USD"),
             "crypto_trend_v1": lambda s: ("crypto", "Binance", "USD"), "ar_mom_v1": lambda s: ("stock_ar", "Cocos", "ARS")}
 
@@ -283,7 +294,7 @@ def simulate(sid, st, cal, start=None, diag=None, rf_out=None, fin=None, cash_ze
     st["diag"] = diag if diag is not None else {}
     st["count_from"] = start or ""
     cash, qty, nav_hist, trades, pending = INIT, {}, [], [], None
-    band = 0.02
+    band = float(((st.get("cfg") or {}).get("params") or {}).get("band", 0.02))  # 2% del capital salvo que la regla fije otra
     started = False
     last_px = {}
     prev_day = None

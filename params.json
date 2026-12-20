@@ -56,7 +56,7 @@
   "liquidity_frac": 0.1,
   "min_rr": 1.5,
   "max_margin": 0.3,
-  "max_systematic_notional": 1.5,
+  "max_systematic_notional": 0.6,
   "max_var95": 0.035,
   "max_cvar975": 0.05
  },

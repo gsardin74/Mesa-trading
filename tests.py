@@ -4,6 +4,11 @@ os.makedirs(W, exist_ok=True)
 HERE = os.path.dirname(os.path.abspath(__file__))
 E = [sys.executable, os.path.join(HERE, "engine.py")]
 P = os.path.join(HERE, "params.json")
+# Núcleo con CFD a 1,5x (lrs_v1/lrs_v2, hasta el 2026-12-20): sus pruebas usan el tope anterior de 150% del NAV
+_p15 = json.load(open(P))
+_p15["limits"]["max_systematic_notional"] = 1.5
+P15 = os.path.join(W, "params_tope150.json")
+json.dump(_p15, open(P15, "w"))
 
 
 def w(name, obj):
@@ -213,15 +218,15 @@ st0 = {"nav_usd": 10000, "cash_usd": 10000, "regime": "NEUTRAL", "positions": []
 core = {"id": "20261209-CIO-01", "head": "CIO", "sleeve": "systematic", "strategy_tag": "systematic_core", "instrument": "US500", "asset_class": "cfd",
         "venue": "Exness", "margin_class": "index_us", "direction": "long", "ccy": "USD", "entry": {"type": "MKT", "price": 6800}, "multiplier": 1, "lot": 0.01,
         "rule_signal": {"strategy_id": "lrs_v1", "signal": 0.75}, "target_notional_pct": 75}
-o1 = run("size", "--state", w("o_st.json", st0), "--idea", w("o_core.json", core), "--params", P, "--regime", "NEUTRAL")
+o1 = run("size", "--state", w("o_st.json", st0), "--idea", w("o_core.json", core), "--params", P15, "--regime", "NEUTRAL")
 assert o1["ok"] and abs(o1["notional_pct"] - 75) < 0.5 and o1["binding_constraint"] == "nocional_objetivo", o1
 st1 = dict(st0, pending_orders=[dict(core, qty=o1["qty"], price=6800)])
-o2 = run("size", "--state", w("o_st1.json", st1), "--idea", w("o_core2.json", dict(core, id="20261209-CIO-02", instrument="USTEC", entry={"type": "MKT", "price": 24000})), "--params", P, "--regime", "NEUTRAL")
+o2 = run("size", "--state", w("o_st1.json", st1), "--idea", w("o_core2.json", dict(core, id="20261209-CIO-02", instrument="USTEC", entry={"type": "MKT", "price": 24000})), "--params", P15, "--regime", "NEUTRAL")
 assert o2["ok"] and abs(o2["notional_pct"] - 75) < 2.5, o2
 o3 = run("size", "--state", w("o_st2.json", dict(st1, pending_orders=st1["pending_orders"] + [dict(core, instrument="USTEC", qty=o2["qty"], price=24000)])),
-         "--idea", w("o_core3.json", dict(core, id="20261209-CIO-03", instrument="US30")), "--params", P, "--regime", "NEUTRAL")
+         "--idea", w("o_core3.json", dict(core, id="20261209-CIO-03", instrument="US30")), "--params", P15, "--regime", "NEUTRAL")
 assert o3["binding_constraint"] == "tope_nucleo" and o3["qty"] < 0.01 + 1e-9, o3  # el tope de 150% ya está usado
-bad = run("validate", "--idea", w("o_bad.json", dict(core, rule_signal=None)), "--params", P)
+bad = run("validate", "--idea", w("o_bad.json", dict(core, rule_signal=None)), "--params", P15)
 assert not bad["ok"], bad
 print("O ok: núcleo sistemático %s%% + %s%% del NAV, tope de 150%% respetado" % (o1["notional_pct"], o2["notional_pct"]))
 print("N ok: carry_v3 freno cambiario, mínimo %.4f, control de mercado" % n2["hurdle_monthly"])
@@ -326,16 +331,16 @@ stP["pending_orders"] = [dict(coreP, idea_id="P-US500", instrument="US500", prox
 pxP = {"asof": "2026-12-15", "mep": {"value": 1450.0}, "items": {
     "SPY.US": {"ccy": "USD", "source": "t", "closes": bars_spy(["2026-12-11", "2026-12-14"])},
     "QQQ.US": {"ccy": "USD", "source": "t", "closes": bars_spy(["2026-12-11", "2026-12-14"], 620.0)}}}
-oP = run("step", "--state", w("sP.json", stP), "--prices", w("pP.json", pxP), "--params", P, "--asof", "2026-12-15")
+oP = run("step", "--state", w("sP.json", stP), "--prices", w("pP.json", pxP), "--params", P15, "--asof", "2026-12-15")
 stP = oP["state"]
 assert len(stP["positions"]) == 2 and stP["open_risk_pct"] == 0, (stP["open_risk_pct"], stP["positions"])
 assert "US500" not in stP["exposures_pct"]["by_issuer"] and stP["exposures_pct"]["by_sleeve"]["systematic"] > 130, stP["exposures_pct"]
-ckP = {r["name"]: r for r in run("check", "--state", w("sP2.json", stP), "--params", P)["limits"]}
+ckP = {r["name"]: r for r in run("check", "--state", w("sP2.json", stP), "--params", P15)["limits"]}
 assert ckP["riesgo_abierto_total_pct"]["status"] == "ok" and not [k for k in ckP if k.startswith("emisor:US")], ckP
 satP = {"id": "P-GLD", "instrument": "XAUUSD", "asset_class": "cfd", "ccy": "USD", "venue": "Exness", "margin_class": "metal", "direction": "long",
         "entry": {"type": "MKT", "price": 2600}, "stop": 2500, "targets": [2800], "atr": 30, "lot": 0.01, "multiplier": 1, "sleeve": "tactical",
         "strategy_tag": "commodity_trend", "horizon_days": 30, "adv_usd": 1e9}
-sP = run("size", "--state", w("sP3.json", stP), "--idea", w("iP.json", full(satP)), "--params", P, "--regime", "NEUTRAL")
+sP = run("size", "--state", w("sP3.json", stP), "--idea", w("iP.json", full(satP)), "--params", P15, "--regime", "NEUTRAL")
 assert sP["qty"] > 0 and sP["binding_constraint"] != "riesgo_abierto_total", sP
 print("P ok: núcleo al %.0f%% sin riesgo a stop (riesgo abierto %s%%) ni emisor; satélite qty %s (límite %s)" % (
     stP["exposures_pct"]["by_sleeve"]["systematic"], stP["open_risk_pct"], sP["qty"], sP["binding_constraint"]))
@@ -346,11 +351,11 @@ held_pct = us["qty"] * 6000 / stP["nav_usd"] * 100
 ideaQ = {"id": "Q-US500", "head": "CIO", "sleeve": "systematic", "strategy_tag": "systematic_core", "instrument": "US500", "asset_class": "cfd", "venue": "Exness",
          "margin_class": "index_us", "direction": "long", "ccy": "USD", "entry": {"type": "MKT", "price": 6000}, "multiplier": 1, "lot": 0.01,
          "rule_signal": {"strategy_id": "lrs_v2", "signal": 0.75}}
-q1 = run("size", "--state", w("sQ.json", stP), "--idea", w("iQ.json", dict(ideaQ, target_notional_pct=round(held_pct, 2))), "--params", P, "--regime", "NEUTRAL")
+q1 = run("size", "--state", w("sQ.json", stP), "--idea", w("iQ.json", dict(ideaQ, target_notional_pct=round(held_pct, 2))), "--params", P15, "--regime", "NEUTRAL")
 assert q1["accion"] == "nada" and q1["qty"] == 0 and not q1["ok"], q1
-q2 = run("size", "--state", w("sQ.json", stP), "--idea", w("iQ2.json", dict(ideaQ, target_notional_pct=round(held_pct + 5, 2))), "--params", P, "--regime", "NEUTRAL")
+q2 = run("size", "--state", w("sQ.json", stP), "--idea", w("iQ2.json", dict(ideaQ, target_notional_pct=round(held_pct + 5, 2))), "--params", P15, "--regime", "NEUTRAL")
 assert q2["ok"] and q2["accion"] == "comprar" and abs(q2["notional_pct"] - 5) < 0.7, q2
-q3 = run("size", "--state", w("sQ.json", stP), "--idea", w("iQ3.json", dict(ideaQ, target_notional_pct=round(held_pct - 10, 2))), "--params", P, "--regime", "NEUTRAL")
+q3 = run("size", "--state", w("sQ.json", stP), "--idea", w("iQ3.json", dict(ideaQ, target_notional_pct=round(held_pct - 10, 2))), "--params", P15, "--regime", "NEUTRAL")
 assert q3["accion"] == "reducir" and abs(q3["reducir_qty"] * 6000 / stP["nav_usd"] * 100 - 10) < 0.7 and q3["qty"] == 0, q3
 print("Q ok: núcleo neto: igual al objetivo -> nada; +5 pp -> compra %s%%; -10 pp -> reducir %s" % (q2["notional_pct"], q3["reducir_qty"]))
 
@@ -650,3 +655,33 @@ assert close(c5["rt_cost_pct"], round((0.0006 + FZ["US500"]["largo_anual"] * 45 
 assert [x for x in cl["alternatives_by_venue"] if x["venue"] == "Exness"][0].get("financiacion_sin_verificar")
 print("Z ok: CP-1 en step y check; aviso con barra provisoria sin tocar ledger ni NAV; clave de CFD de acciones; financiación US500 %.2f USD en 10 noches, costo a 45 días %.2f%%" % (esp, c5["rt_cost_pct"]))
 print("TODOS LOS TESTS OK (incl. Z)")
+
+# AA. motor 1.9: núcleo con CEDEARs especie D, sin apalancar, limitado por cash (CIOW_20261219_1)
+coreC = {"id": "AA-SPYD", "head": "CIO", "sleeve": "systematic", "strategy_tag": "systematic_core", "instrument": "SPYD", "asset_class": "cedear",
+         "venue": "Cocos", "direction": "long", "ccy": "USD", "entry": {"type": "MKT", "price": 13.5}, "multiplier": 1, "lot": 1,
+         "rule_signal": {"strategy_id": "nucleo_bh_v1", "signal": 0.5}, "target_notional_pct": 25}
+va = run("validate", "--idea", w("aa_v.json", coreC), "--params", P)
+assert va["ok"] and not any("margin_class" in x for x in va["warnings"]), va
+vb = run("validate", "--idea", w("aa_vb.json", dict(coreC, instrument="SPY", ccy="ARS")), "--params", P)
+assert not vb["ok"] and any("especie D" in e for e in vb["errors"]), vb
+vc = run("validate", "--idea", w("aa_vc.json", dict(coreC, venue="Binance")), "--params", P)
+assert not vc["ok"] and any("no opera cedear" in e for e in vc["errors"]), vc
+vd = run("validate", "--idea", w("aa_vd.json", dict(coreC, target_notional_pct=75)), "--params", P)
+assert not vd["ok"] and any("0 a 60" in e for e in vd["errors"]), vd
+stA = {"nav_usd": 10000, "cash_usd": 10000, "regime": "NEUTRAL", "positions": [], "pending_orders": [], "exposures_pct": {}, "gross_pct": 0, "mep": 1600}
+a1 = run("size", "--state", w("aa_s1.json", stA), "--idea", w("aa_i1.json", coreC), "--params", P, "--regime", "NEUTRAL")
+assert a1["ok"] and a1["binding_constraint"] == "nocional_objetivo" and abs(a1["notional_pct"] - 25) < 0.2 and "margen" not in a1["caps_qty"], a1
+# poco cash: manda el cash disponible, neto de una compra pendiente de CEDEAR
+stB = dict(stA, cash_usd=3000, pending_orders=[{"instrument": "QQQD", "asset_class": "cedear", "venue": "Cocos", "ccy": "USD", "direction": "long", "qty": 50, "price": 38.0, "multiplier": 1,
+                                                "sleeve": "systematic"}])
+a2 = run("size", "--state", w("aa_s2.json", stB), "--idea", w("aa_i2.json", coreC), "--params", P, "--regime", "NEUTRAL")
+assert a2["binding_constraint"] == "cash_disponible" and a2["notional_usd"] <= 3000 - 50 * 38.0 * 1.0063 + 1e-6 and a2["qty"] > 0, a2
+ordC = {"idea_id": "AA-SPYD", "instrument": "SPYD", "asset_class": "cedear", "venue": "Cocos", "ccy": "USD", "direction": "long", "qty": 100, "multiplier": 1, "lot": 1,
+        "type": "MKT", "valid_from": "2026-12-22", "sleeve": "systematic", "strategy_tag": "systematic_core"}
+pxC = {"SPYD": {"ccy": "USD", "source": "t", "closes": [{"date": d, "o": 13.5, "h": 13.6, "l": 13.4, "c": 13.5} for d in ("2026-12-21", "2026-12-22")]}}
+a3 = stepZ(dict(copy.deepcopy(seed), pending_orders=[ordC]), pxC, "2026-12-22", rules=RU(False))
+posC = [x for x in a3["state"]["positions"] if x["instrument"] == "SPYD"]
+assert posC and posC[0]["sleeve"] == "systematic" and a3["state"]["cash_usd"] < 10000 - 1350 + 1e-6 and not a3["state"].get("financing_cum_usd"), (posC, a3["state"]["cash_usd"])
+assert "SPYD" not in a3["state"]["exposures_pct"].get("by_issuer", {}), a3["state"]["exposures_pct"]
+print("AA ok: núcleo con CEDEARs SPYD %s%% del NAV por cash (sin margen); con poco cash compra %s USD; especie D, venue y tope de 60%% validados" % (a1["notional_pct"], a2["notional_usd"]))
+print("TODOS LOS TESTS OK (incl. AA)")

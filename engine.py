@@ -31,6 +31,9 @@ Cambios 1.8 (2026-12-20): financiación de CFDs por instrumento medida en la cue
 hasta el día de la salida, y financing_cum_usd en el NAV (EXT_20261213_2, aprobada por Gastón el 13-dic); rangos de sleeves con CP-1
 según el estado de las reglas que publica la capa de datos (BO_20261215_1); aviso cuando una barra provisoria cruza un stop, un target
 o una orden, sin ejecutar nada (BO_20261218_1); error explícito si un CFD usa la clave en pesos de un CEDEAR (EQ_20261216_1).
+Cambios 1.9 (2026-12-20, CIOW_20261219_1, decisión de Gastón): el núcleo sistemático también se opera con CEDEARs especie D
+(asset_class cedear, ccy USD, sin apalancar): validate lo acepta y size lo limita por el cash disponible (neto de las compras
+pendientes) en lugar del margen. El tope del núcleo (limits.max_systematic_notional) baja a 60% del NAV en params.
 
 Convenciones:
   qty en unidades del instrumento; valor = qty * px * multiplier (bonos y letras cotizan por 100 VN -> multiplier 0.01;
@@ -40,7 +43,7 @@ Convenciones:
 import argparse, csv, json, math, os, copy
 import datetime as dt
 
-ENGINE_VERSION = "1.8"
+ENGINE_VERSION = "1.9"
 DERIV = {"cfd", "fx_cfd"}
 EPS = 1e-9
 AR_CLASSES = {"stock_ar", "bond", "on", "letra"}  # riesgo Argentina por instrumento (charter sección 5), no por venue
@@ -1064,18 +1067,25 @@ def validate_systematic(p, idea, prices=None):
     rs = g("rule_signal") or {}
     if g("rule_signal") and not rs.get("strategy_id"):
         E.append("rule_signal sin strategy_id")
-    if g("asset_class") not in DERIV:
-        E.append("el núcleo sistemático se opera con CFDs (asset_class cfd)")
+    ac = g("asset_class")
+    if ac not in DERIV and ac != "cedear":
+        E.append("el núcleo sistemático se opera con CFDs (asset_class cfd) o CEDEARs (asset_class cedear)")
+    if ac == "cedear" and g("ccy") != "USD":
+        E.append("núcleo con CEDEARs: especie D (ccy USD, p. ej. SPYD y QQQD), no la clave en pesos")
+    if ac == "cedear" and g("direction", "long") != "long":
+        E.append("núcleo con CEDEARs: sólo compras (direction long)")
     vns = p.d.get("venues") or {}
     if g("venue") not in vns:
         E.append("venue desconocido: %s" % g("venue"))
+    elif ac and ac not in (vns[g("venue")].get("serves") or [ac]):
+        E.append("el venue %s no opera %s" % (g("venue"), ac))
     try:
         t = float(g("target_notional_pct"))
         if not 0 < t <= p.d["limits"].get("max_systematic_notional", 1.5) * 100 + EPS:
             E.append("target_notional_pct fuera de rango (0 a %s)" % (p.d["limits"].get("max_systematic_notional", 1.5) * 100))
     except (TypeError, ValueError):
         E.append("target_notional_pct tiene que ser un número")
-    if not g("margin_class"):
+    if ac in DERIV and not g("margin_class"):
         W.append("CFD sin margin_class")
     if prices is not None:
         d, last, src = prices.last(g("instrument"), idea)
@@ -1157,9 +1167,21 @@ def cmd_size(a):
             warns.append("dentro de la banda de %.0f puntos del NAV: actual %.2f%%, objetivo %.2f%%; no se opera" % (band * 100, cur / nav * 100, tgt * 100))
         caps["nocional_objetivo"] = max(0.0, delta) / unit if accion == "comprar" else 0.0
         caps["tope_nucleo"] = max(0.0, max_sys * nav - sys_now / 100.0 * nav) / unit
-        mr = p.margin_rate(venue, ac, idea.get("margin_class"))
-        L_ = p.d["limits"]
-        caps["margen"] = max(0.0, L_.get("max_margin", 0.30) * nav - (st.get("margin_used_pct") or 0) / 100.0 * nav) / (unit * mr) if mr else float("inf")
+        if ac in DERIV:
+            mr = p.margin_rate(venue, ac, idea.get("margin_class"))
+            L_ = p.d["limits"]
+            caps["margen"] = max(0.0, L_.get("max_margin", 0.30) * nav - (st.get("margin_used_pct") or 0) / 100.0 * nav) / (unit * mr) if mr else float("inf")
+        else:
+            # CEDEARs: se pagan con cash; las compras pendientes que no son derivados ya lo comprometieron
+            pend_c = 0.0
+            for o in st.get("pending_orders", []):
+                if o.get("asset_class") not in DERIV and sgn(o.get("direction")) > 0 and not o.get("action"):
+                    try:
+                        o_n = float(o["qty"]) * float(o.get("price") or o.get("ref_px")) * float(o.get("multiplier", 1)) * fxu(o.get("ccy", "USD"), mep)
+                    except (TypeError, ValueError, KeyError):
+                        continue
+                    pend_c += o_n * (1 + p.comm(o["asset_class"], o.get("venue")) + p.conv(o.get("ccy", "USD"), o["asset_class"], o.get("venue")))
+            caps["cash_disponible"] = max(0.0, float(st.get("cash_usd", 0)) - pend_c) / (unit * (1 + p.comm(ac, venue) + p.conv(ccy, ac, venue)))
         binding = min(caps, key=caps.get)
         qty = floor_lot(max(0.0, caps[binding]), lot)
         reducir = floor_lot(-delta / unit, lot) if accion == "reducir" else 0.0

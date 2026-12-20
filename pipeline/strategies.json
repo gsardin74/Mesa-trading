@@ -37,6 +37,23 @@
             "rule": "Diario: la señal, los activos, la ejecución en la apertura siguiente y la banda de rebalanceo de 2% del capital de lrs_v1, con tope de VaR 95% a 1 día del núcleo solo (charter sección 4). Nocional total = el menor entre el objetivo de lrs_v1 (0,75 del capital en cada índice con señal) y 3,5% / (1,645 × σ), con σ = volatilidad diaria EWMA (λ 0,94, media cero, últimos 250 retornos diarios de cierre de SPY y QQQ en fechas comunes) de la canasta con los pesos de la señal; si hay que recortar, los dos índices se escalan en la misma proporción. Sin 250 retornos, sin posición. CFD en Exness swap-free (supuesto a confirmar). Registrada el 2026-12-13 (CP-2 opción A, aprobada por Gastón); forward desde 2026-12-14. Se compara contra lrs_v1 (retorno, caída máxima y días con tope) y se decide a los 6 meses. lrs_v1 queda intacta."
         },
         {
+            "id": "nucleo_bh_v1",
+            "name": "Núcleo: 50/50 S&P 500 y Nasdaq 100 comprado y mantenido (CEDEARs)",
+            "family": "comprado y mantenido",
+            "freq": "daily",
+            "venue": "Cocos (CEDEARs SPYD y QQQD, especie D)",
+            "assets": [
+                "SPY",
+                "QQQ"
+            ],
+            "status": "activa",
+            "forward_start": "2026-12-21",
+            "params": {
+                "band": 0.04
+            },
+            "rule": "Diario: mitad del capital en S&P 500 (CEDEAR SPYD, proxy SPY) y mitad en Nasdaq 100 (CEDEAR QQQD, proxy QQQ), siempre invertido, sin apalancar y sin filtro de tendencia. Ejecución en la apertura siguiente; se rebalancea un índice cuando su peso se desvía más de 4% del capital del núcleo de la mitad (con el núcleo en 50% del NAV del libro, 2 puntos del NAV). Costos de CEDEAR en Cocos; sin costo de financiación. SPY y QQQ son el proxy de precio del backtest (sin dividendos ni desvío del CEDEAR contra el subyacente). Registrada el 2026-12-20 por decisión de Gastón en CIOW_20261219_1, después de descartar lrs_v3 (la señal de lrs_v1 a 1x con CEDEARs: 6,2% anual en 2016-2026 por costos de rotación); forward desde 2026-12-21. El libro la replica con 50% del NAV (25% por índice). lrs_v1 y lrs_v2 siguen intactas como registro forward sin capital."
+        },
+        {
             "id": "trend_multi_v1",
             "name": "Tendencia multi-activo",
             "family": "tendencia",
