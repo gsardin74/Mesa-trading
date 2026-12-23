@@ -10,7 +10,6 @@ comprador/vendedor) existe sólo para cripto (Binance); para BYMA se publica el 
 """
 import csv
 import datetime as dt
-import json
 import math
 import os
 
