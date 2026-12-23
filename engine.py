@@ -34,6 +34,11 @@ o una orden, sin ejecutar nada (BO_20261218_1); error explícito si un CFD usa l
 Cambios 1.9 (2026-12-20, CIOW_20261219_1, decisión de Gastón): el núcleo sistemático también se opera con CEDEARs especie D
 (asset_class cedear, ccy USD, sin apalancar): validate lo acepta y size lo limita por el cash disponible (neto de las compras
 pendientes) en lugar del margen. El tope del núcleo (limits.max_systematic_notional) baja a 60% del NAV en params.
+Cambios 1.10 (2026-12-23): la concentración por sector no cuenta el núcleo ni los ETF amplios, que tienen su tope de 35% (CIO_20261222_1);
+regime informa la edad de cada dato (age_days, stale si supera 3 días, y una nota) sin cambiar el score (MAC_20261221_1); aviso de
+órdenes MKT que una barra provisoria llenaría, con el nocional estimado (BO_20261221_1); el día del NAV es el último con barra de algo
+en cartera, en órdenes o de SPY (cripto sólo si está en el libro) y el benchmark rehace el día cuando la barra oficial reemplaza a la
+provisoria (CIO_20261221_1). params 1.3: CFD de acciones en Exness con 7,7% anual supuesto en los largos (EQ_20261216_2, Gastón, 21-dic).
 
 Convenciones:
   qty en unidades del instrumento; valor = qty * px * multiplier (bonos y letras cotizan por 100 VN -> multiplier 0.01;
@@ -43,7 +48,7 @@ Convenciones:
 import argparse, csv, json, math, os, copy
 import datetime as dt
 
-ENGINE_VERSION = "1.9"
+ENGINE_VERSION = "1.10"
 DERIV = {"cfd", "fx_cfd"}
 EPS = 1e-9
 AR_CLASSES = {"stock_ar", "bond", "on", "letra"}  # riesgo Argentina por instrumento (charter sección 5), no por venue
@@ -655,7 +660,8 @@ class Book:
         st["pending_orders"] = keep
 
     def alertas_provisorias(self, ordenes, start_day):
-        """Qué pasaría si la barra provisoria fuera la oficial: salidas de posiciones y llenado de límites y stops de entrada. Sólo avisa:
+        """Qué pasaría si la barra provisoria fuera la oficial: salidas de posiciones, llenado de límites y stops de entrada y, desde 1.10,
+        órdenes MKT que se llenan esa rueda (BO_20261221_1). Sólo avisa:
         no cambia posiciones, órdenes, ledger ni NAV; el fill o la salida se registran con la barra oficial (charter secciones 7 y 10)."""
         st, al = self.st, []
 
@@ -688,11 +694,22 @@ class Book:
                                             % (pos["instrument"], day, stop0 if al[-1]["nivel"] is not None else "el objetivo o el plazo", motivo, ex[-1][1], al[-1]["efecto_nav_usd"]))
                 break
         for o in ordenes:
-            if o.get("action") or str(o.get("type", "MKT")).upper() not in ("LMT", "STOP"):
+            typ = str(o.get("type", "MKT")).upper()
+            if o.get("action") or typ not in ("LMT", "STOP", "MKT"):
                 continue
             for day, c, bar, src in provisorias(o["instrument"], o):
                 if day < start_day(o) or (o.get("valid_until") and day > D(o["valid_until"])):
                     continue
+                if typ == "MKT":
+                    # la orden se llena a la apertura de esa rueda, pero se registra con la barra oficial (BO_20261221_1): sólo se estima
+                    pxm = self.fill_price(o, c, None)
+                    fx = fxu(o.get("ccy", "USD"), self.px.mep_for(day))
+                    al.append({"tipo": "mkt_pendiente_barra_provisoria", "idea_id": o.get("idea_id"), "instrument": o["instrument"], "sleeve": o.get("sleeve"),
+                               "fecha": str(day), "barra": bar or {"c": c}, "fuente": src, "qty": o.get("qty"), "px_estimado": rnd(pxm, 6),
+                               "nocional_estimado_usd": rnd(float(o.get("qty") or 0) * pxm * float(o.get("multiplier", 1)) * fx),
+                               "nota": "estimado con el cierre provisorio ± slippage; el fill real es a la apertura y se registra con la barra oficial"})
+                    self.out["warnings"].append("ORDEN MKT PENDIENTE con barra provisoria: %s %s del %s se llena con la barra oficial (estimado %.4f)" % (o.get("qty"), o["instrument"], day, pxm))
+                    break
                 px = self.fill_price(o, c, bar)
                 if px is None:
                     continue
@@ -768,11 +785,26 @@ def rules_state(st, px, nav_day, out):
     return None
 
 
-def mark_and_metrics(st, p, px, asof, out):
-    days = [d for i in px.items for d, _ in px.series(i)[0]]
-    nav_day = max(days) if days else asof
-    if nav_day > asof:
-        nav_day = asof
+def book_nav_day(st, px, asof):
+    """Día del NAV (motor 1.10, CIO_20261221_1): el último con barra (oficial o provisoria) de algo en cartera, en órdenes o del
+    benchmark (SPY.US). Las fechas de cripto (días UTC, también sábados y domingos) cuentan sólo si el libro tiene cripto en cartera
+    o en órdenes. Sin nada de eso, el último día con precio de prices.json, como hasta 1.9."""
+    days = []
+    for obj in [x for x in st.get("positions", []) if not x.get("closed")] + list(st.get("pending_orders", [])):
+        if obj.get("instrument"):
+            days += [d for d, _ in px.series(obj["instrument"], obj)[0]]
+    for b in ("SPY.US", "SPY"):
+        if b in px.items:
+            days += [d for d, _ in px.series(b)[0]]
+            break
+    if not days:
+        days = [d for i in px.items for d, _ in px.series(i)[0]]
+    return min(max(days), asof) if days else asof
+
+
+def mark_and_metrics(st, p, px, asof, out, nav_day=None):
+    if nav_day is None:
+        nav_day = book_nav_day(st, px, asof)
     reg = p.regime(st.get("regime"))
     expo = {"by_sleeve": {}, "by_issuer": {}, "by_sector": {}, "by_country": {}, "by_asset_class": {}, "by_ccy": {}, "by_venue": {}}
     mv_sum, gross, net, open_risk, crypto, opt_prem, margin = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
@@ -820,10 +852,10 @@ def mark_and_metrics(st, p, px, asof, out):
             opt_prem += notional
         country = country_of(pos)
         for key, val in (("by_sleeve", pos.get("sleeve") or "otro"), ("by_issuer", None if core else (pos.get("issuer") or pos["instrument"])),
-                         ("by_sector", pos.get("sector") or "s/d"), ("by_country", country),
+                         ("by_sector", None if (core or pos.get("broad_etf")) else (pos.get("sector") or "s/d")), ("by_country", country),
                          ("by_asset_class", pos["asset_class"]), ("by_ccy", pos["ccy"]), ("by_venue", pos.get("venue") or "s/d")):
             if val is None:
-                continue  # el núcleo queda fuera de la concentración por emisor / ETF amplio (charter sección 5)
+                continue  # el núcleo queda fuera de la concentración por emisor / ETF amplio, y un ETF amplio no es un sector: lo limita su tope de 35% (charter sección 5)
             expo[key][val] = expo[key].get(val, 0.0) + notional
         live.append(pos)
     st["positions"] = live
@@ -871,11 +903,27 @@ def mark_and_metrics(st, p, px, asof, out):
             if "b6040x" not in b:  # estados anteriores a 1.6: 60/40 sin interés desde la semilla de params
                 b["b6040x"] = float((p.d.get("seeds") or {}).get("b6040_ex_interest", b["b6040"]))
             if d > D(b["spy_last_date"]):
+                b["prev"] = {k: b[k] for k in ("spy_last", "spy_last_date", "b6040", "b6040x")}
                 r = c / b["spy_last"] - 1
                 days_ = (d - D(b["spy_last_date"])).days
                 b["b6040"] *= 1 + 0.6 * r + 0.4 * p.d["cash_rate_usd"] * days_ / 365.0
                 b["b6040x"] *= 1 + 0.6 * r
                 b["spy_last"], b["spy_last_date"] = c, str(d)
+            elif d == D(b["spy_last_date"]) and abs(c - b["spy_last"]) > EPS:
+                # el cierre del último día cambió (barra provisoria reemplazada por la oficial, CIO_20261221_1): se rehace ese día
+                pv = b.get("prev")
+                old = b["spy_last"]
+                if pv:
+                    r = c / pv["spy_last"] - 1
+                    days_ = (d - D(pv["spy_last_date"])).days
+                    b["b6040"] = pv["b6040"] * (1 + 0.6 * r + 0.4 * p.d["cash_rate_usd"] * days_ / 365.0)
+                    b["b6040x"] = pv["b6040x"] * (1 + 0.6 * r)
+                else:  # estado anterior a 1.10, sin el día previo guardado: se ajusta por la diferencia (error de segundo orden)
+                    f = c / old - 1
+                    b["b6040"] *= 1 + 0.6 * f
+                    b["b6040x"] *= 1 + 0.6 * f
+                b["spy_last"] = c
+                out["audit"].append("benchmark: cierre de SPY del %s revisado de %s a %s (barra oficial)" % (d, old, c))
     fo = p.d.get("bench_first_open") or {}
     bench = {"spy_close": b.get("spy_last"), "spy_cum_pct": rnd((b["spy_last"] / b["spy_base"] - 1) * 100, 3) if b.get("spy_base") else None,
              "b6040_cum_pct": rnd((b["b6040"] - 1) * 100, 3) if b.get("b6040") else None,
@@ -916,12 +964,11 @@ def cmd_step(a):
     if px.mep is None and any(x.get("ccy") == "ARS" for x in st.get("positions", []) + st.get("pending_orders", [])):
         out["warnings"].append("falta MEP: no se pueden valuar posiciones en ARS")
     bk = Book(st, p, px, out)
-    days = [d for i in px.items for d, _ in px.series(i)[0]]
-    nav_day = min(max(days), asof) if days else asof
+    nav_day = book_nav_day(st, px, asof)
     bk.accrue_cash(nav_day)
     bk.run(events, asof)
     bk.accrue(nav_day)
-    mark_and_metrics(st, p, px, asof, out)
+    mark_and_metrics(st, p, px, asof, out, nav_day)
     out["state"] = st
     jdump(out, a.out)
 
@@ -1232,7 +1279,7 @@ def cmd_size(a):
         o_not = float(o["qty"]) * o_px * float(o.get("multiplier", 1)) * o_fx
         o_pct = o_not / nav * 100
         o_core = o.get("sleeve") == "systematic"
-        for key, val in (("by_issuer", None if o_core else (o.get("issuer") or o["instrument"])), ("by_sector", o.get("sector") or "s/d"),
+        for key, val in (("by_issuer", None if o_core else (o.get("issuer") or o["instrument"])), ("by_sector", None if (o_core or o.get("broad_etf")) else (o.get("sector") or "s/d")),
                          ("by_country", country_of(o)), ("by_sleeve", o.get("sleeve") or "otro")):
             if val is None:
                 continue
@@ -1253,7 +1300,7 @@ def cmd_size(a):
     issuer = idea.get("issuer") or idea["instrument"]
     lim_iss = L["max_broad_etf"] if idea.get("broad_etf") else L["max_issuer"]
     caps["emisor"] = max(0.0, lim_iss * nav - (ex.get("by_issuer", {}).get(issuer, 0) or 0) / 100.0 * nav) / unit
-    if idea.get("sector"):
+    if idea.get("sector") and not idea.get("broad_etf") and sleeve != "systematic":
         caps["sector"] = max(0.0, L["max_sector"] * nav - (ex.get("by_sector", {}).get(idea["sector"], 0) or 0) / 100.0 * nav) / unit
     country = country_of(idea)
     if country == "AR":
@@ -1643,6 +1690,14 @@ def regime_score(data, asof, cfg):
               "spy_caida": spy_dd is not None and spy_dd < -cr["spy_dd_pct"]}
     if any(checks.values()):
         raw = "CRISIS"
+    stale_days = int(cfg.get("stale_days", 3))
+    for c in comps:  # edad del dato (MAC_20261221_1): informa, no cambia valores, umbrales ni el score
+        dd = (c.get("data") or {}).get("date")
+        if dd:
+            c["age_days"] = (D(asof) - D(dd)).days
+            c["stale"] = c["age_days"] > stale_days
+            if c["stale"]:
+                notes.append("dato viejo en %s: %s (%d días, más de %d)" % (c["name"], dd, c["age_days"], stale_days))
     if len(comps) < 6:
         notes.append("faltan componentes: %s" % ", ".join(sorted({"tendencia_spy", "tendencia_eem", "credito", "volatilidad", "tasas", "dolar"} - {c["name"] for c in comps})))
     return {"score": score, "raw": raw, "components": comps,
