@@ -12,7 +12,7 @@
    "r_mitad1": -0.265,
    "r_mitad2": -0.057,
    "r_gemelos": -0.135,
-   "p": 0.562,
+   "p": 0.554,
    "desvio_r": 0.97,
    "apta": false
   },
@@ -34,7 +34,7 @@
    "r_mitad1": 1.564,
    "r_mitad2": 0.712,
    "r_gemelos": 0.371,
-   "p": 0.045,
+   "p": 0.05,
    "desvio_r": 1.62,
    "apta": false
   },
@@ -45,7 +45,7 @@
    "r_mitad1": -0.092,
    "r_mitad2": 0.145,
    "r_gemelos": -0.24,
-   "p": 0.146,
+   "p": 0.134,
    "desvio_r": 1.16,
    "apta": true
   },
@@ -67,7 +67,18 @@
    "r_mitad1": 0.109,
    "r_mitad2": 0.38,
    "r_gemelos": 0.114,
-   "p": 0.062,
+   "p": 0.057,
+   "desvio_r": 1.16,
+   "apta": true
+  },
+  "deriva_alza|us_corta": {
+   "n": 200,
+   "prob_t1": 0.275,
+   "r_medio": 0.26,
+   "r_mitad1": 0.109,
+   "r_mitad2": 0.38,
+   "r_gemelos": 0.121,
+   "p": 0.077,
    "desvio_r": 1.16,
    "apta": true
   },
@@ -78,7 +89,18 @@
    "r_mitad1": -0.13,
    "r_mitad2": -0.018,
    "r_gemelos": -0.205,
-   "p": 0.046,
+   "p": 0.037,
+   "desvio_r": 0.85,
+   "apta": false
+  },
+  "deriva_baja|us_corta": {
+   "n": 149,
+   "prob_t1": 0.107,
+   "r_medio": -0.067,
+   "r_mitad1": -0.13,
+   "r_mitad2": -0.018,
+   "r_gemelos": -0.206,
+   "p": 0.044,
    "desvio_r": 0.85,
    "apta": false
   },
@@ -89,7 +111,7 @@
    "r_mitad1": -0.149,
    "r_mitad2": -0.16,
    "r_gemelos": -0.249,
-   "p": 0.112,
+   "p": 0.117,
    "desvio_r": 1.02,
    "apta": false
   },
@@ -100,8 +122,19 @@
    "r_mitad1": -0.534,
    "r_mitad2": 0.202,
    "r_gemelos": -0.214,
-   "p": 0.069,
+   "p": 0.071,
    "desvio_r": 2.53,
+   "apta": false
+  },
+  "rebote_ema50_baja|us_corta": {
+   "n": 541,
+   "prob_t1": 0.279,
+   "r_medio": -0.087,
+   "r_mitad1": -0.378,
+   "r_mitad2": 0.093,
+   "r_gemelos": -0.226,
+   "p": 0.089,
+   "desvio_r": 2.25,
    "apta": false
   },
   "retroceso_ema50|ar": {
@@ -111,7 +144,7 @@
    "r_mitad1": -0.208,
    "r_mitad2": -0.932,
    "r_gemelos": -0.563,
-   "p": 0.538,
+   "p": 0.527,
    "desvio_r": 1.2,
    "apta": false
   },
@@ -122,7 +155,7 @@
    "r_mitad1": -0.103,
    "r_mitad2": -0.021,
    "r_gemelos": 0.073,
-   "p": 0.758,
+   "p": 0.757,
    "desvio_r": 1.39,
    "apta": false
   },
@@ -133,7 +166,7 @@
    "r_mitad1": -1.567,
    "r_mitad2": -0.619,
    "r_gemelos": -0.822,
-   "p": 0.62,
+   "p": 0.626,
    "desvio_r": 12.67,
    "apta": false
   },
@@ -144,7 +177,7 @@
    "r_mitad1": 0.347,
    "r_mitad2": -1.279,
    "r_gemelos": -0.569,
-   "p": 0.462,
+   "p": 0.461,
    "desvio_r": 2.11,
    "apta": false
   },
@@ -155,7 +188,18 @@
    "r_mitad1": 0.155,
    "r_mitad2": -0.066,
    "r_gemelos": 0.07,
-   "p": 0.638,
+   "p": 0.625,
+   "desvio_r": 1.63,
+   "apta": true
+  },
+  "retroceso_ema50|us_corta": {
+   "n": 812,
+   "prob_t1": 0.341,
+   "r_medio": 0.021,
+   "r_mitad1": 0.137,
+   "r_mitad2": -0.098,
+   "r_gemelos": 0.066,
+   "p": 0.738,
    "desvio_r": 1.63,
    "apta": true
   },
@@ -166,8 +210,19 @@
    "r_mitad1": -0.182,
    "r_mitad2": -0.295,
    "r_gemelos": -0.241,
-   "p": 0.597,
+   "p": 0.611,
    "desvio_r": 0.88,
+   "apta": false
+  },
+  "ruptura_55_baja|us_corta": {
+   "n": 657,
+   "prob_t1": 0.199,
+   "r_medio": -0.265,
+   "r_mitad1": -0.189,
+   "r_mitad2": -0.317,
+   "r_gemelos": -0.264,
+   "p": 0.531,
+   "desvio_r": 0.85,
    "apta": false
   },
   "ruptura_55|ar": {
@@ -177,7 +232,7 @@
    "r_mitad1": 0.472,
    "r_mitad2": -0.515,
    "r_gemelos": -0.229,
-   "p": 0.232,
+   "p": 0.222,
    "desvio_r": 1.3,
    "apta": false
   },
@@ -188,7 +243,7 @@
    "r_mitad1": 0.995,
    "r_mitad2": 0.35,
    "r_gemelos": 0.316,
-   "p": 0.094,
+   "p": 0.097,
    "desvio_r": 1.64,
    "apta": true
   },
@@ -199,7 +254,7 @@
    "r_mitad1": -0.203,
    "r_mitad2": -0.187,
    "r_gemelos": -0.249,
-   "p": 0.186,
+   "p": 0.18,
    "desvio_r": 1.18,
    "apta": false
   },
@@ -210,7 +265,7 @@
    "r_mitad1": 0.834,
    "r_mitad2": -0.618,
    "r_gemelos": -0.302,
-   "p": 0.163,
+   "p": 0.158,
    "desvio_r": 1.63,
    "apta": false
   },
@@ -221,8 +276,19 @@
    "r_mitad1": 0.201,
    "r_mitad2": 0.09,
    "r_gemelos": 0.128,
-   "p": 0.418,
+   "p": 0.423,
    "desvio_r": 1.24,
+   "apta": true
+  },
+  "ruptura_55|us_corta": {
+   "n": 1017,
+   "prob_t1": 0.382,
+   "r_medio": 0.117,
+   "r_mitad1": 0.161,
+   "r_mitad2": 0.071,
+   "r_gemelos": 0.112,
+   "p": 0.476,
+   "desvio_r": 1.22,
    "apta": true
   },
   "salida_compresion|ar": {
@@ -232,7 +298,7 @@
    "r_mitad1": 0.159,
    "r_mitad2": -0.582,
    "r_gemelos": -0.244,
-   "p": 0.461,
+   "p": 0.438,
    "desvio_r": 1.0,
    "apta": false
   },
@@ -243,7 +309,7 @@
    "r_mitad1": 1.495,
    "r_mitad2": -0.237,
    "r_gemelos": 0.29,
-   "p": 0.35,
+   "p": 0.338,
    "desvio_r": 1.57,
    "apta": false
   },
@@ -254,7 +320,7 @@
    "r_mitad1": -0.71,
    "r_mitad2": -0.219,
    "r_gemelos": -0.303,
-   "p": 0.858,
+   "p": 0.849,
    "desvio_r": 1.18,
    "apta": false
   },
@@ -265,7 +331,7 @@
    "r_mitad1": 0.815,
    "r_mitad2": -1.042,
    "r_gemelos": -0.294,
-   "p": 0.354,
+   "p": 0.373,
    "desvio_r": 1.76,
    "apta": false
   },
@@ -276,8 +342,19 @@
    "r_mitad1": 0.267,
    "r_mitad2": -0.265,
    "r_gemelos": 0.132,
-   "p": 0.826,
+   "p": 0.831,
    "desvio_r": 1.15,
+   "apta": false
+  },
+  "salida_compresion|us_corta": {
+   "n": 160,
+   "prob_t1": 0.356,
+   "r_medio": 0.024,
+   "r_mitad1": 0.216,
+   "r_mitad2": -0.21,
+   "r_gemelos": 0.099,
+   "p": 0.791,
+   "desvio_r": 1.13,
    "apta": false
   },
   "sobreventa_rsi2|ar": {
@@ -287,7 +364,7 @@
    "r_mitad1": -0.165,
    "r_mitad2": -0.482,
    "r_gemelos": -0.348,
-   "p": 0.371,
+   "p": 0.358,
    "desvio_r": 0.71,
    "apta": false
   },
@@ -298,7 +375,7 @@
    "r_mitad1": 0.061,
    "r_mitad2": -0.134,
    "r_gemelos": 0.009,
-   "p": 0.752,
+   "p": 0.757,
    "desvio_r": 0.81,
    "apta": false
   },
@@ -309,7 +386,7 @@
    "r_mitad1": -0.421,
    "r_mitad2": -0.316,
    "r_gemelos": -0.35,
-   "p": 0.644,
+   "p": 0.641,
    "desvio_r": 1.06,
    "apta": false
   },
@@ -320,7 +397,7 @@
    "r_mitad1": 0.049,
    "r_mitad2": -0.53,
    "r_gemelos": -0.261,
-   "p": 0.451,
+   "p": 0.444,
    "desvio_r": 0.84,
    "apta": false
   },
@@ -331,8 +408,19 @@
    "r_mitad1": 0.083,
    "r_mitad2": 0.038,
    "r_gemelos": 0.037,
-   "p": 0.261,
+   "p": 0.295,
    "desvio_r": 1.01,
+   "apta": true
+  },
+  "sobreventa_rsi2|us_corta": {
+   "n": 1598,
+   "prob_t1": 0.353,
+   "r_medio": 0.06,
+   "r_mitad1": 0.069,
+   "r_mitad2": 0.051,
+   "r_gemelos": 0.031,
+   "p": 0.233,
+   "desvio_r": 0.97,
    "apta": true
   }
  }

@@ -20,6 +20,9 @@ forward no se reescribe. ATR = Wilder de 14 ruedas; niveles medidos desde el cie
   fuerza_rel_sector     compra   un ETF sectorial entra entre los 2 mejores de 11 por retorno de 63 ruedas     stop 3 ATR, sale a los 30 días
   debilidad_rel_sector  venta    un ETF sectorial entra entre los 2 peores                                     ídem
 
+Historia corta (us_corta): los papeles del universo ampliado arrancan con 6 meses de barras; hasta juntar 200 ruedas la media de 200 se
+reemplaza por la de 100. Su tasa base se mide aparte, con ese mismo filtro, sobre los papeles que sí tienen historia larga.
+
 Criterio de "apta para el cupo de exploración", fijado antes de medir: R medio neto > 0 en toda la historia y ninguna mitad debajo de
 -0,10 R, en su mercado, con 30 casos o más (tasas base en research/setups_base.json). Las que no lo cumplen se publican igual y se
 siguen en el registro, sin capital. Ventas: sólo CFD de acciones de EE.UU. Rupturas alcistas de EE.UU. con ATR/precio sobre el
@@ -41,6 +44,7 @@ PROXY_CFD = {"GLD": ("XAUUSD", "metal"), "SLV": ("XAGUSD", "metal"), "USO": ("US
 BONOS_HD = ["AL29D", "AL30D", "AL35D", "AE38D", "AL41D", "GD29D", "GD30D", "GD35D", "GD38D", "GD41D", "GD46D"]
 VOL_MAX = 0.80
 RUEDAS_VIGENTES = 3
+MIN_RUEDAS, MIN_CORTA = 260, 110
 # nombre: (dirección, stop en ATR, T1 en ATR, política de salida del motor, horizonte en días corridos)
 SETUPS = {
     "ruptura_55": ("long", 3.0, 4.5, "trailing_atr", 60),
@@ -104,6 +108,7 @@ def indicadores(b):
         run += c[i] - (c[i - 200] if i >= 200 else 0)
         s200[i] = run / 200 if i >= 199 else None
     I["s200"] = s200
+    I["s100"] = [sum(c[i - 99:i + 1]) / 100 if i >= 99 else None for i in range(n)]
     up, sq = [None] * n, [False] * n
     for i in range(19, n):
         w = c[i - 19:i + 1]
@@ -127,11 +132,11 @@ def atr_pctl(I, i, n=252, minimo=120):
     return (sum(1 for x in w if x < v) + sum(1 for x in w if x == v)) / len(w)
 
 
-def detectar(b, I, i, corto=False):
-    """Setups que se disparan al cierre de la rueda i."""
+def detectar(b, I, i, corto=False, corta=False):
+    """Setups que se disparan al cierre de la rueda i. corta: filtro de tendencia con la media de 100 (historia corta)."""
     if i < 60 or not I["atr"][i] or not I["atr"][i - 1]:
         return []
-    c, a, s2, e5 = I["c"], I["atr"], I["s200"], I["e50"]
+    c, a, s2, e5 = I["c"], I["atr"], I["s100" if corta else "s200"], I["e50"]
     out = []
     sobre = s2[i] is not None and c[i] > s2[i]
     bajo = s2[i] is not None and c[i] < s2[i]
@@ -205,7 +210,7 @@ def universo(data, uni, prov=None, sospechosas=()):
         b = T.load(os.path.join(d, fn))
         if s in ps and b and b[-1]["d"] == pd_:
             b = b[:-1]  # la barra provisoria no tiene rango confiable
-        out.append((s + ".US", "etf" if s in etf else "us", b))
+        out.append((s + ".US", "etf" if s in etf else "us" if len(b) >= MIN_RUEDAS else "us_corta", b))
     mep = {}
     try:
         with open(os.path.join(data, "hist/mep.csv")) as fh:
@@ -226,14 +231,14 @@ def universo(data, uni, prov=None, sospechosas=()):
         b = T.load(os.path.join(data, "hist/crypto", s + ".csv"))
         if b:
             out.append((s, "cripto", b))
-    return [(k, m, b) for k, m, b in out if len(b) >= 260 and k not in sospechosas]
+    return [(k, m, b) for k, m, b in out if len(b) >= (MIN_CORTA if m == "us_corta" else MIN_RUEDAS) and k not in sospechosas]
 
 
 def vehiculo(clave, mercado, direccion, cedears=None):
     """Cómo se operaría en el libro: campos de implementación para el motor. None = no hay vehículo (sólo hipótesis).
     cedears: especies D con volumen en la última rueda (None = no se controla)."""
     t = clave[:-3] if clave.endswith(".US") else clave
-    if mercado == "us":
+    if mercado in ("us", "us_corta"):
         return {"instrument": clave, "venue": "Exness", "asset_class": "cfd", "margin_class": "stock", "ccy": "USD", "multiplier": 1, "lot": 0.01, "issuer": t, "country": "US"}
     if mercado == "etf":
         if t in PROXY_CFD:
@@ -268,8 +273,8 @@ def candidata(clave, mercado, b, I, i, setup, base, E, p, cedears=None):
     if t in NUCLEO:
         motivos.append("lo cubre el núcleo")
     vp = atr_pctl(I, i)
-    if setup in ("ruptura_55", "salida_compresion") and mercado in ("us", "etf") and vp is not None and vp > VOL_MAX:
-        motivos.append("ruptura con volatilidad alta (percentil %.2f)" % vp)
+    if setup in ("ruptura_55", "salida_compresion") and mercado in ("us", "us_corta", "etf") and (vp is None or vp > VOL_MAX):
+        motivos.append("ruptura con volatilidad alta (percentil %.2f)" % vp if vp is not None else "ruptura sin historia para medir la volatilidad")
     tb = (base or {}).get("%s|%s" % (setup, mercado)) or {}
     if not tb.get("apta"):
         motivos.append("la tasa base no pasa el criterio" if tb else "sin tasa base")
@@ -282,7 +287,7 @@ def candidata(clave, mercado, b, I, i, setup, base, E, p, cedears=None):
     adv = sum(x["v"] * x["c"] for x in ult) / len(ult) * (0.01 if mercado == "hd" else 1)  # del subyacente; en CEDEAR D, verificar el volumen de la especie
     return {"id": "%s-%s-%s" % (b[i]["d"].replace("-", ""), setup, t), "fecha": b[i]["d"], "setup": setup, "mercado": mercado, "instrument": clave, "direction": d,
             "cierre": f(c), "atr": f(a), "atr_pctl_1y": round(vp, 2) if vp is not None else None, "stop": f(c - s * ks * a), "target": f(c + s * kt * a),
-            "exit_policy": pol, "horizon_days": hd, "strategy_tag": TAGS[setup].get(mercado), "rr": round(kt / ks, 2),
+            "exit_policy": pol, "horizon_days": hd, "strategy_tag": TAGS[setup].get(mercado.replace("_corta", "")), "rr": round(kt / ks, 2),
             "costo_rt_pct": round(rt * 100, 2), "movimiento_t1_pct": round(mov * 100, 2), "adv_usd": round(adv),
             "tasa_base": {k: tb.get(k) for k in ("n", "prob_t1", "r_medio", "r_gemelos", "p") if k in tb} or None,
             "apta_exploracion": not motivos, "motivos": motivos, "vehiculo": vh}
@@ -326,7 +331,7 @@ def main():
     logf = os.path.join(out_dir, "registro.json")
     log = json.load(open(logf)) if os.path.exists(logf) else {"desde": None, "casos": {}}
     viejas = {c["instrument"] + "|" + c["setup"] for c in log["casos"].values() if (c.get("resultado") or {}).get("estado") in (None, "abierta")}
-    ult_us = max((b[-1]["d"] for k, m, b in U if m in ("us", "etf")), default=None)
+    ult_us = max((b[-1]["d"] for k, m, b in U if m in ("us", "us_corta", "etf")), default=None)
     try:
         ced = {x["symbol"] for x in json.load(open(os.path.join(a.data, "quotes/ar_cedears.json")))["rows"] if x["symbol"].endswith("D") and (x.get("v") or 0) > 0}
     except (OSError, ValueError, KeyError, AttributeError):
@@ -340,7 +345,7 @@ def main():
             i -= 1  # el día UTC en curso no cerró
         I = indicadores(b)
         for j in range(i, i - RUEDAS_VIGENTES, -1):  # las señales de las últimas ruedas siguen sirviendo mientras el precio no se haya ido
-            st = detectar(b, I, j, corto=(m == "us"))
+            st = detectar(b, I, j, corto=m in ("us", "us_corta"), corta=(m == "us_corta"))
             if m == "etf" and k[:-3] in SECTORES:
                 st += entra_sector(fechas, rk, k[:-3], b[j]["d"])
             for s in st:

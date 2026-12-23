@@ -8,7 +8,8 @@ Fijado el 2026-12-23 ANTES de correr:
 - Gemelos: 200 entradas al azar del mismo papel, mismo lado de la SMA200 (cualquiera en deriva y sectores), mismos niveles en ATR y
   misma salida. p = remuestreo por mes de la diferencia (una cola).
 - Apta: n >= 30, R medio neto > 0 y ninguna mitad < -0,10 R.
-- Son 10 setups en hasta 5 mercados: mirar una p suelta engaña. No son reglas registradas; si una se promueve a regla, las 10 cuentan
+- us_corta: los mismos papeles de us, con la media de 100 en lugar de la de 200 (es el filtro que usa el generador con historia corta).
+- Son 10 setups en hasta 6 mercados: mirar una p suelta engaña. No son reglas registradas; si una se promueve a regla, las 10 cuentan
   como pruebas en trials.json.
 Uso: python3 research/setups_2026-12-23.py --data <clon de la rama data>. Escribe research/setups_base.json.
 """
@@ -102,16 +103,16 @@ def main():
     fechas, rk = K.rank_sectores({k[:-3]: b for k, m, b in U if k[:-3] in K.SECTORES and k.endswith(".US")})
     rg = np.random.default_rng(23)
     ops = {}
-    for k, m, b in U:
+    for k, m, b in [u for u in U if u[1] != "us_corta"] + [(k, "us_corta", b) for k, m, b in U if m == "us"]:
         I = K.indicadores(b)
         o, h, l, c = (np.array([x[z] for x in b]) for z in ("o", "h", "l", "c"))
         dn = np.array([dt.date.fromisoformat(x["d"]).toordinal() for x in b])
         at = np.array([x or np.nan for x in I["atr"]], float)
-        s2 = np.array([x if x is not None else np.nan for x in I["s200"]], float)
+        s2 = np.array([x if x is not None else np.nan for x in I["s100" if m == "us_corta" else "s200"]], float)
         sec = m == "etf" and k[:-3] in K.SECTORES
         sen = {}
         for i in range(60, len(b) - 1):
-            st = K.detectar(b, I, i, corto=(m == "us"))
+            st = K.detectar(b, I, i, corto=m in ("us", "us_corta"), corta=(m == "us_corta"))
             if sec:
                 st += K.entra_sector(fechas, rk, k[:-3], b[i]["d"])
             for x in st:
@@ -129,7 +130,7 @@ def main():
             for i in idx:
                 if i <= ult:
                     continue
-                vp = K.atr_pctl(I, i) if su in ("ruptura_55", "salida_compresion") and m in ("us", "etf") else None
+                vp = K.atr_pctl(I, i) if su in ("ruptura_55", "salida_compresion") and m in ("us", "us_corta", "etf") else None
                 if vp is not None and vp > K.VOL_MAX:
                     continue  # frenadas por volatilidad: no son candidatas aptas
                 r, t1, j = sim(o, h, l, c, dn, at, i, *arg)
@@ -151,7 +152,7 @@ def main():
         q = ops[key]
         r, tw = np.array([x[2] for x in q]), np.array([x[4] for x in q])
         f = np.array([x[0] for x in q])
-        corte = "2022-01-01" if key.split("|")[1] in ("us", "etf", "cripto") else str(np.sort(f)[len(f) // 2])
+        corte = "2022-01-01" if key.split("|")[1] in ("us", "us_corta", "etf", "cripto") else str(np.sort(f)[len(f) // 2])
         r1, r2 = r[f < corte], r[f >= corte]
         mes = np.array([x[:7] for x in f])
         um = {z: k2 for k2, z in enumerate(np.unique(mes))}
