@@ -1,8 +1,8 @@
 {
  "generado": "2026-12-23",
  "script": "research/setups_2026-12-23.py",
- "datos_al": "2026-12-23T11:03:32Z",
- "papeles": 100,
+ "datos_al": "2026-12-23T12:07:30Z",
+ "papeles": 209,
  "nota": "R neto de costos por operación. r_gemelos = promedio de 200 entradas al azar del mismo papel. Una p baja entre 30 combinaciones puede ser suerte.",
  "tasas": {
   "debilidad_rel_sector|etf": {
@@ -12,7 +12,7 @@
    "r_mitad1": -0.265,
    "r_mitad2": -0.057,
    "r_gemelos": -0.135,
-   "p": 0.554,
+   "p": 0.528,
    "desvio_r": 0.97,
    "apta": false
   },
@@ -28,15 +28,15 @@
    "apta": false
   },
   "deriva_alza|cripto": {
-   "n": 20,
-   "prob_t1": 0.6,
-   "r_medio": 1.053,
-   "r_mitad1": 1.564,
-   "r_mitad2": 0.712,
-   "r_gemelos": 0.371,
-   "p": 0.05,
-   "desvio_r": 1.62,
-   "apta": false
+   "n": 102,
+   "prob_t1": 0.51,
+   "r_medio": 1.042,
+   "r_mitad1": 1.834,
+   "r_mitad2": 0.488,
+   "r_gemelos": 0.366,
+   "p": 0.045,
+   "desvio_r": 3.31,
+   "apta": true
   },
   "deriva_alza|etf": {
    "n": 43,
@@ -45,7 +45,7 @@
    "r_mitad1": -0.092,
    "r_mitad2": 0.145,
    "r_gemelos": -0.24,
-   "p": 0.134,
+   "p": 0.144,
    "desvio_r": 1.16,
    "apta": true
   },
@@ -56,7 +56,7 @@
    "r_mitad1": 0.249,
    "r_mitad2": 0.318,
    "r_gemelos": -0.189,
-   "p": 0.006,
+   "p": 0.009,
    "desvio_r": 0.41,
    "apta": false
   },
@@ -67,7 +67,7 @@
    "r_mitad1": 0.109,
    "r_mitad2": 0.38,
    "r_gemelos": 0.114,
-   "p": 0.057,
+   "p": 0.06,
    "desvio_r": 1.16,
    "apta": true
   },
@@ -77,8 +77,8 @@
    "r_medio": 0.26,
    "r_mitad1": 0.109,
    "r_mitad2": 0.38,
-   "r_gemelos": 0.121,
-   "p": 0.077,
+   "r_gemelos": 0.125,
+   "p": 0.087,
    "desvio_r": 1.16,
    "apta": true
   },
@@ -100,7 +100,7 @@
    "r_mitad1": -0.13,
    "r_mitad2": -0.018,
    "r_gemelos": -0.206,
-   "p": 0.044,
+   "p": 0.051,
    "desvio_r": 0.85,
    "apta": false
   },
@@ -111,7 +111,7 @@
    "r_mitad1": -0.149,
    "r_mitad2": -0.16,
    "r_gemelos": -0.249,
-   "p": 0.117,
+   "p": 0.097,
    "desvio_r": 1.02,
    "apta": false
   },
@@ -122,7 +122,7 @@
    "r_mitad1": -0.534,
    "r_mitad2": 0.202,
    "r_gemelos": -0.214,
-   "p": 0.071,
+   "p": 0.073,
    "desvio_r": 2.53,
    "apta": false
   },
@@ -132,8 +132,8 @@
    "r_medio": -0.087,
    "r_mitad1": -0.378,
    "r_mitad2": 0.093,
-   "r_gemelos": -0.226,
-   "p": 0.089,
+   "r_gemelos": -0.225,
+   "p": 0.096,
    "desvio_r": 2.25,
    "apta": false
   },
@@ -144,19 +144,19 @@
    "r_mitad1": -0.208,
    "r_mitad2": -0.932,
    "r_gemelos": -0.563,
-   "p": 0.527,
+   "p": 0.518,
    "desvio_r": 1.2,
    "apta": false
   },
   "retroceso_ema50|cripto": {
-   "n": 66,
-   "prob_t1": 0.318,
-   "r_medio": -0.055,
-   "r_mitad1": -0.103,
-   "r_mitad2": -0.021,
-   "r_gemelos": 0.073,
-   "p": 0.757,
-   "desvio_r": 1.39,
+   "n": 299,
+   "prob_t1": 0.348,
+   "r_medio": 0.055,
+   "r_mitad1": 0.282,
+   "r_mitad2": -0.107,
+   "r_gemelos": 0.019,
+   "p": 0.374,
+   "desvio_r": 1.41,
    "apta": false
   },
   "retroceso_ema50|etf": {
@@ -166,7 +166,7 @@
    "r_mitad1": -1.567,
    "r_mitad2": -0.619,
    "r_gemelos": -0.822,
-   "p": 0.626,
+   "p": 0.615,
    "desvio_r": 12.67,
    "apta": false
   },
@@ -177,7 +177,7 @@
    "r_mitad1": 0.347,
    "r_mitad2": -1.279,
    "r_gemelos": -0.569,
-   "p": 0.461,
+   "p": 0.48,
    "desvio_r": 2.11,
    "apta": false
   },
@@ -188,7 +188,7 @@
    "r_mitad1": 0.155,
    "r_mitad2": -0.066,
    "r_gemelos": 0.07,
-   "p": 0.625,
+   "p": 0.626,
    "desvio_r": 1.63,
    "apta": true
   },
@@ -198,8 +198,8 @@
    "r_medio": 0.021,
    "r_mitad1": 0.137,
    "r_mitad2": -0.098,
-   "r_gemelos": 0.066,
-   "p": 0.738,
+   "r_gemelos": 0.063,
+   "p": 0.721,
    "desvio_r": 1.63,
    "apta": true
   },
@@ -210,7 +210,7 @@
    "r_mitad1": -0.182,
    "r_mitad2": -0.295,
    "r_gemelos": -0.241,
-   "p": 0.611,
+   "p": 0.601,
    "desvio_r": 0.88,
    "apta": false
   },
@@ -220,8 +220,8 @@
    "r_medio": -0.265,
    "r_mitad1": -0.189,
    "r_mitad2": -0.317,
-   "r_gemelos": -0.264,
-   "p": 0.531,
+   "r_gemelos": -0.267,
+   "p": 0.502,
    "desvio_r": 0.85,
    "apta": false
   },
@@ -232,19 +232,19 @@
    "r_mitad1": 0.472,
    "r_mitad2": -0.515,
    "r_gemelos": -0.229,
-   "p": 0.222,
+   "p": 0.242,
    "desvio_r": 1.3,
    "apta": false
   },
   "ruptura_55|cripto": {
-   "n": 86,
-   "prob_t1": 0.57,
-   "r_medio": 0.613,
-   "r_mitad1": 0.995,
-   "r_mitad2": 0.35,
-   "r_gemelos": 0.316,
-   "p": 0.097,
-   "desvio_r": 1.64,
+   "n": 372,
+   "prob_t1": 0.481,
+   "r_medio": 0.367,
+   "r_mitad1": 0.582,
+   "r_mitad2": 0.207,
+   "r_gemelos": 0.262,
+   "p": 0.18,
+   "desvio_r": 1.7,
    "apta": true
   },
   "ruptura_55|etf": {
@@ -254,7 +254,7 @@
    "r_mitad1": -0.203,
    "r_mitad2": -0.187,
    "r_gemelos": -0.249,
-   "p": 0.18,
+   "p": 0.194,
    "desvio_r": 1.18,
    "apta": false
   },
@@ -265,7 +265,7 @@
    "r_mitad1": 0.834,
    "r_mitad2": -0.618,
    "r_gemelos": -0.302,
-   "p": 0.158,
+   "p": 0.174,
    "desvio_r": 1.63,
    "apta": false
   },
@@ -276,7 +276,7 @@
    "r_mitad1": 0.201,
    "r_mitad2": 0.09,
    "r_gemelos": 0.128,
-   "p": 0.423,
+   "p": 0.424,
    "desvio_r": 1.24,
    "apta": true
   },
@@ -287,7 +287,7 @@
    "r_mitad1": 0.161,
    "r_mitad2": 0.071,
    "r_gemelos": 0.112,
-   "p": 0.476,
+   "p": 0.495,
    "desvio_r": 1.22,
    "apta": true
   },
@@ -298,20 +298,20 @@
    "r_mitad1": 0.159,
    "r_mitad2": -0.582,
    "r_gemelos": -0.244,
-   "p": 0.438,
+   "p": 0.441,
    "desvio_r": 1.0,
    "apta": false
   },
   "salida_compresion|cripto": {
-   "n": 19,
-   "prob_t1": 0.474,
-   "r_medio": 0.492,
-   "r_mitad1": 1.495,
-   "r_mitad2": -0.237,
-   "r_gemelos": 0.29,
-   "p": 0.338,
-   "desvio_r": 1.57,
-   "apta": false
+   "n": 99,
+   "prob_t1": 0.424,
+   "r_medio": 0.475,
+   "r_mitad1": 1.009,
+   "r_mitad2": 0.029,
+   "r_gemelos": 0.255,
+   "p": 0.224,
+   "desvio_r": 2.11,
+   "apta": true
   },
   "salida_compresion|etf": {
    "n": 93,
@@ -320,7 +320,7 @@
    "r_mitad1": -0.71,
    "r_mitad2": -0.219,
    "r_gemelos": -0.303,
-   "p": 0.849,
+   "p": 0.841,
    "desvio_r": 1.18,
    "apta": false
   },
@@ -331,7 +331,7 @@
    "r_mitad1": 0.815,
    "r_mitad2": -1.042,
    "r_gemelos": -0.294,
-   "p": 0.373,
+   "p": 0.371,
    "desvio_r": 1.76,
    "apta": false
   },
@@ -342,7 +342,7 @@
    "r_mitad1": 0.267,
    "r_mitad2": -0.265,
    "r_gemelos": 0.132,
-   "p": 0.831,
+   "p": 0.827,
    "desvio_r": 1.15,
    "apta": false
   },
@@ -352,8 +352,8 @@
    "r_medio": 0.024,
    "r_mitad1": 0.216,
    "r_mitad2": -0.21,
-   "r_gemelos": 0.099,
-   "p": 0.791,
+   "r_gemelos": 0.085,
+   "p": 0.737,
    "desvio_r": 1.13,
    "apta": false
   },
@@ -364,20 +364,20 @@
    "r_mitad1": -0.165,
    "r_mitad2": -0.482,
    "r_gemelos": -0.348,
-   "p": 0.358,
+   "p": 0.357,
    "desvio_r": 0.71,
    "apta": false
   },
   "sobreventa_rsi2|cripto": {
-   "n": 159,
-   "prob_t1": 0.277,
-   "r_medio": -0.053,
-   "r_mitad1": 0.061,
-   "r_mitad2": -0.134,
-   "r_gemelos": 0.009,
-   "p": 0.757,
-   "desvio_r": 0.81,
-   "apta": false
+   "n": 606,
+   "prob_t1": 0.304,
+   "r_medio": 0.036,
+   "r_mitad1": 0.131,
+   "r_mitad2": -0.033,
+   "r_gemelos": -0.01,
+   "p": 0.245,
+   "desvio_r": 0.97,
+   "apta": true
   },
   "sobreventa_rsi2|etf": {
    "n": 1664,
@@ -408,7 +408,7 @@
    "r_mitad1": 0.083,
    "r_mitad2": 0.038,
    "r_gemelos": 0.037,
-   "p": 0.295,
+   "p": 0.283,
    "desvio_r": 1.01,
    "apta": true
   },
@@ -419,7 +419,7 @@
    "r_mitad1": 0.069,
    "r_mitad2": 0.051,
    "r_gemelos": 0.031,
-   "p": 0.233,
+   "p": 0.235,
    "desvio_r": 0.97,
    "apta": true
   }

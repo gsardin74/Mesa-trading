@@ -359,6 +359,10 @@ def main():
                     c["apta_exploracion"] = False
                     c["motivos"] = c["motivos"] + ["la señal ya corrió (%.1f ATR en %d ruedas)" % (mov, i - j)]
                 nuevas.append(c)
+    unicas = {}
+    for c in sorted(nuevas, key=lambda x: x["fecha"]):  # mismo papel y setup en ruedas seguidas: queda la señal más nueva
+        unicas[c["instrument"] + "|" + c["setup"]] = c
+    nuevas = list(unicas.values())
     if log["desde"] is None and nuevas:  # el registro forward arranca con la última rueda: las señales viejas no se cargan para atrás
         log["desde"] = max(c["fecha"] for c in nuevas if c["mercado"] != "cripto") if any(c["mercado"] != "cripto" for c in nuevas) else max(c["fecha"] for c in nuevas)
     agregadas = 0
