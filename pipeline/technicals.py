@@ -10,6 +10,7 @@ comprador/vendedor) existe sólo para cripto (Binance); para BYMA se publica el 
 """
 import csv
 import datetime as dt
+import json
 import math
 import os
 
@@ -380,6 +381,8 @@ def build(data, quotes=None, provisional=None):
                 continue
             sym = fn[:-4]
             b = load(os.path.join(d, fn))
+            if sub == "hist/us":  # barras de relleno del proveedor (sin volumen ni rango): afuera de los indicadores (EXT_20261213_4)
+                b = [x for x in b if not (x["v"] == 0 and x["o"] == x["h"] == x["l"] == x["c"])]
             if sub == "hist/us" and sym in pv_syms and b and b[-1]["d"] == pv_date:
                 b = b[:-1]
             try:
@@ -390,4 +393,21 @@ def build(data, quotes=None, provisional=None):
                 if sym in books:
                     a["book_imbalance"] = books[sym]  # (cantidad compradora - vendedora) / total en las mejores puntas
                 out[key(sym)] = a
-    return {"method": __doc__.strip().split("\n\n")[0], "limits": __doc__.strip().split("\n\n")[1], "instruments": out}
+    # acciones argentinas también en USD (cierre en pesos / MEP del día): el libro mide y opera en dólares (AR_20261216_1)
+    usd, mep = {}, {}
+    try:
+        with open(os.path.join(data, "hist/mep.csv")) as f:
+            mep = {x["date"]: float(x["mep"]) for x in csv.DictReader(f) if x.get("mep")}
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "universe.json")) as f:
+            acciones = json.load(f)["ar_stocks"]
+    except (OSError, ValueError, KeyError):
+        acciones = []
+    for sym in acciones:
+        b = [{**x, **{k: x[k] / mep[x["d"]] for k in ("o", "h", "l", "c")}} for x in load(os.path.join(data, "hist/ar", sym + ".csv")) or [] if mep.get(x["d"])]
+        try:
+            a = analyze(b, spy) if b else None
+        except Exception as e:  # noqa: BLE001
+            a = {"error": repr(e)[:160]}
+        if a:
+            usd[sym] = {"moneda": "USD (pesos / MEP del día)", **a}
+    return {"instruments_usd": usd, "method": __doc__.strip().split("\n\n")[0], "limits": __doc__.strip().split("\n\n")[1], "instruments": out}

@@ -4,6 +4,7 @@ on:
   # GitHub demora o saltea los cron (hasta ~1 h, peor en minutos redondos): minutos "raros", varios intentos
   # y el modo se decide por hora y por la última completa, no por cuál cron disparó.
   schedule:
+    - cron: "17 12 * * 1-5"        # en vivo antes del CIO (09:17 ART): precio fuera de la rueda
     - cron: "7,37 13-20 * * 1-5"   # en vivo cada 30 min (10:07-17:37 ART)
     - cron: "12,42 21 * * 1-5"     # después del cierre de NYSE: completa si todavía no hubo una
     - cron: "17 22 * * 1-5"        # último intento después del cierre
@@ -82,6 +83,12 @@ jobs:
         if: ${{ !cancelled() && steps.datos.outcome == 'success' && steps.m.outputs.mode == 'full' }}
         continue-on-error: true
         run: python3 code/pipeline/candidatas.py --data data
+      - name: Complementos (opciones, ADR, calendario, liquidez de CEDEAR D, precio fuera de la rueda, control de calidad)
+        if: ${{ !cancelled() && steps.datos.outcome == 'success' }}
+        continue-on-error: true
+        run: |
+          if [ "${{ steps.m.outputs.mode }}" = "full" ]; then python3 code/pipeline/extras.py --out data
+          elif [ "$(date -u +%H%M)" -lt 1430 ]; then python3 code/pipeline/extras.py --out data --solo ext_us; fi   # en vivo, antes de la apertura
       - name: Publicar (un solo commit, sin historia)
         # si fallan las estrategias, los datos se publican igual (la corrida queda en rojo)
         if: ${{ !cancelled() && steps.datos.outcome == 'success' }}

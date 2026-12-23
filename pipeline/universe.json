@@ -380,6 +380,16 @@
     "monto": 2.336525,
     "src": "State Street"
    }
+  ],
+  "QQQ": [
+   {
+    "ex": "2026-12-21",
+    "monto": 1.18121,
+    "src": "Invesco, vía stockanalysis.com y marketchameleon.com (pago 11-ene-2027)"
+   }
   ]
- }
+ },
+ "seguimiento_ext": [
+  "MSFT"
+ ]
 }

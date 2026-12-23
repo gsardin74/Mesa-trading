@@ -198,6 +198,14 @@ LIVE_EP = {"ar_bonds": "arg_bonds", "ar_notes": "arg_notes", "ar_corp": "arg_cor
            "ar_cedears": "arg_cedears", "ar_options": "arg_options", "usa_stocks": "usa_stocks", "usa_adrs": "usa_adrs"}
 
 
+def modulo(nombre):
+    import importlib.util
+    s = importlib.util.spec_from_file_location(nombre, os.path.join(os.path.dirname(os.path.abspath(__file__)), nombre + ".py"))
+    m = importlib.util.module_from_spec(s)
+    s.loader.exec_module(m)
+    return m
+
+
 def fetch_live(out):
     q = {}
     for key, ep in LIVE_EP.items():
@@ -207,6 +215,11 @@ def fetch_live(out):
             if key.startswith("ar_") and not any((r.get("v") or 0) > 0 for r in rows):
                 rows, extra = carry_last_session(rjson(out, "quotes/%s.json" % key, {}) or {}, rows, rjson(out, "hist/feriados_ar.json", []) or [])
             q[key] = {r["symbol"]: r for r in rows if r.get("symbol")}
+            if key == "ar_options":  # subyacente, tipo, strike y vencimiento leídos del símbolo (AR_20261218_1)
+                try:
+                    rows = modulo("extras").opciones(rows, q.get("ar_stocks") or {}, TODAY, set(rjson(out, "hist/feriados_ar.json", []) or []))
+                except Exception as e:  # noqa: BLE001
+                    log("opciones", repr(e)[:160])
             wjson(out, "quotes/%s.json" % key, {"fetched_at": STAMP, "source": "data912.com /live/" + ep, **extra, "rows": rows})
     return q
 
@@ -246,6 +259,13 @@ def usd_species(sym, symbols):
         return False
     pre = sym[:-1]
     return any(o != sym and o.startswith(pre) and len(o) in (len(sym) - 1, len(sym)) for o in symbols)
+
+
+def es_especie_d(sym, ced, mep):
+    """La especie terminada en D es la de dólares de su base sólo si su precio cierra con el MEP (BBD es Bradesco en pesos, no la D de BB).
+    Sin precios para comprobarlo, se acepta."""
+    d, b = (ced.get(sym) or {}).get("c"), (ced.get(sym[:-1]) or {}).get("c")
+    return not (d and b and mep) or 0.5 < d * mep / b < 2
 
 
 def mep_ccl(q):
@@ -1136,6 +1156,7 @@ def main():
             seguidas = sorted(s_ for s_, m_ in (rjson(out, "hist/ar_meta.json", {}) or {}).items()
                               if m_.get("kind") == "cedears_d_derivado" and s_ in q["ar_cedears"] and s_ not in ced_d)
             ced_d += seguidas
+            ced_d = [s_ for s_ in ced_d if es_especie_d(s_, q["ar_cedears"], ((mep_ccl(q) or {}).get("MEP") or {}).get("px"))]
             ar_list += [("cedears", s[:-1]) for s in ced_d]
         seen = set()
         splits = (uni.get("corporate_actions") or {}).get("splits") or {}
@@ -1245,7 +1266,7 @@ def main():
         for name, url in CAL_ICS.items():
             ev = source("calendar:" + name, ics_events, url)
             cal += [dict(e, source=name) for e in ev or []]
-        if cal:
+        if cal:  # hoy vacío: calendar_us.json sale de pipeline/calendario_us.json (extras.py)
             wjson(out, "calendar_us.json", {"asof": STAMP, "tz": "America/New_York", "events": sorted(cal, key=lambda e: (e["date"], e["time_et"] or ""))})
         # curvas argentinas: TIR y duración hard-dollar, TEM de Lecaps/Boncaps, tasa real CER y breakevens
         try:
@@ -1262,7 +1283,7 @@ def main():
                     "Para plazos de liquidación se cuentan como no hábiles.")})
             hol = (rjson(out, "hist/feriados_ar.json", None) or [])
             hol = list(hol if isinstance(hol, list) else []) + list((rjson(out, "hist/no_laborables_ar.json", {}) or {}).get("dates") or [])
-            curves = source("ar_curves", arc.build, q, rcsv(out, "hist/bcra/cer.csv"), TODAY, tuple(hol) if isinstance(hol, list) else ())
+            curves = source("ar_curves", arc.build, q, rcsv(out, "hist/bcra/cer.csv"), TODAY, tuple(hol) if isinstance(hol, list) else (), rcsv(out, "hist/bcra/a3500.csv"))
             if curves:
                 curves["asof"] = STAMP
                 wjson(out, "quotes/ar_curves.json", curves)
@@ -1383,6 +1404,7 @@ def main():
                                  "last_full": STAMP if a.mode == "full" else prev_manifest.get("last_full"),
                                  "us_provisional_bars": PROV_INFO if a.mode == "full" else prev_manifest.get("us_provisional_bars"),
                                  "ar_provisional_bars": AR_PROV_INFO if a.mode == "full" else prev_manifest.get("ar_provisional_bars"),
+                                 **({"qc": prev_manifest["qc"]} if prev_manifest.get("qc") else {}),  # lo rehace extras.py en cada completa
                                  "sources": srcs})
     log("modo %s: %d fuentes ok, %d fallidas" % (a.mode, ok, len(real) - ok))
 
