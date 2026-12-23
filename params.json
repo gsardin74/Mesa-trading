@@ -1,5 +1,5 @@
 {
- "version": "1.2",
+ "version": "1.3",
  "initial_capital": 10000,
  "inception": "2026-12-07",
  "commission": {
@@ -380,11 +380,17 @@
      "verificado": false,
      "nota": "otros índices de EE.UU. (US30): sin captura propia; se usa la mayor de las dos medidas"
     },
+    "stock": {
+     "largo_anual": 0.077,
+     "corto_anual": 0.0,
+     "verificado": false,
+     "nota": "CFD de acciones de EE.UU.: supuesto aprobado por Gastón el 2026-12-21 (EQ_20261216_2, CP-10): 7,7% anual para los largos, la medida de índices, hasta copiar el swap de la plataforma; cortos 0 como en índices (sin verificar)"
+    },
     "default": {
      "largo_anual": 0.0,
      "corto_anual": 0.0,
      "verificado": false,
-     "nota": "acciones, otros índices, metales, energía, FX y cripto: swap sin verificar en la cuenta; se mantiene el supuesto 0 hasta que Gastón decida EQ_20261216_2"
+     "nota": "otros índices, metales, energía, FX y cripto: swap sin verificar en la cuenta; supuesto 0"
     },
     "base_dias": 365,
     "fecha": "2026-12-13",
@@ -400,7 +406,7 @@
     "crypto": 0.01,
     "default": 0.01
    },
-   "source": "Cuenta Standard: sin comisión (spread); NO es swap-free en índices (ver financing); en acciones, cripto, oro y FX el swap está sin verificar; 1:400 fijo en US30/US500/USTEC; volumen mínimo US500 0,14 y USTEC 0,05 lotes. Falta el tamaño de contrato"
+   "source": "Cuenta Standard: sin comisión (spread); NO es swap-free en índices (ver financing); en acciones se supone 7,7% anual (EQ_20261216_2) y en cripto, oro y FX el swap está sin verificar; 1:400 fijo en US30/US500/USTEC; volumen mínimo US500 0,14 y USTEC 0,05 lotes. Falta el tamaño de contrato"
   },
   "Pepperstone": {
    "type": "cfd",
