@@ -558,6 +558,10 @@ def publicar_estado_reglas(recs):
 
 def main():
     bench = load_asset("SPY", "us")
+    try:
+        DIVS = json.load(open(os.path.join(A.data, "hist/us_dividends.json")))
+    except (OSError, ValueError):
+        DIVS = {}
     os.makedirs(os.path.join(A.data, "strategies"), exist_ok=True)
     try:
         TR = json.load(open(TRIALS))
@@ -609,6 +613,13 @@ def main():
             rec["var_cap"] = {"params": cfg.get("params"), "now": now_diag.get("last"),
                               "backtest": {"dias_con_senal": bt_diag.get("signal_days", 0), "dias_con_tope": bt_diag.get("capped_days", 0)},
                               "forward": {"dias_con_senal": fw_diag.get("signal_days", 0), "dias_con_tope": fw_diag.get("capped_days", 0)}}
+        if kind == "us" and rec["forward_bench"]:  # referencia con dividendos de SPY (CIOW_20261219_2); la de sólo precio queda igual
+            f0, f1 = rec["forward_bench"][0][0], rec["forward_bench"][-1][0]
+            k = 1 + rec["forward_bench"][-1][1] / 100
+            for v in DIVS.get("SPY") or []:
+                if f0 < v["ex"] <= f1 and v["ex"] in bench:
+                    k *= 1 + v["monto"] / bench[v["ex"]]["c"]
+            rec["forward_bench_tr_cum_pct"] = round((k - 1) * 100, 3)
         if sid in NETO_IDS:
             rec["neto_realista"] = neto_realista(sid, st, cal, fwd, bt_rf)
         rec["_fw_trades_all"] = fw_trades

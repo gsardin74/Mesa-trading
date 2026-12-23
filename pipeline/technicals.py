@@ -235,6 +235,9 @@ def analyze(b, bench=None):
     atr_s = wilder(tr, 14)
     atr_v = atr_s[-1] if atr_s else None
     o["atr14"], o["atr14_pct"] = r(atr_v, 6), r(atr_v / last["c"] * 100 if atr_v else None, 2)
+    vr = [a / x["c"] for a, x in zip(atr_s[-252:], b[-252:]) if a and x["c"]] if atr_s else []
+    # percentil de ATR(14)/cierre en un año (mínimo 120 ruedas): freno a las rupturas alcistas de EE.UU. (CLAUDE_20261223_1)
+    o["atr_pctl_1y"] = r(pct_rank(vr, vr[-1]), 3) if len(vr) >= 120 else None
     ax, pdi, ndi = adx(b)
     o["adx14"], o["di_plus"], o["di_minus"] = r(ax, 1), r(pdi, 1), r(ndi, 1)
     rets = [c[i] / c[i - 1] - 1 for i in range(1, len(c))]

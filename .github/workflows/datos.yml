@@ -71,10 +71,17 @@ jobs:
         if: steps.m.outputs.mode != 'skip'
         env:
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}   # clave gratuita de la API de FRED; si no está, se usa el CSV público
-        run: python3 code/pipeline/fetch.py --mode ${{ steps.m.outputs.mode }} --out data
+        run: |
+          # universo ampliado: sólo en la completa y sin frenar al resto si falla
+          if [ "${{ steps.m.outputs.mode }}" = "full" ]; then timeout 900 python3 code/pipeline/ampliado.py --out data || echo "::warning::universo ampliado incompleto"; fi
+          python3 code/pipeline/fetch.py --mode ${{ steps.m.outputs.mode }} --out data
       - name: Estrategias por regla
         if: steps.m.outputs.mode == 'full'
         run: python3 code/pipeline/strategies.py --data data --engine code/engine.py --params code/params.json
+      - name: Candidatas del día (sin IA) y su registro forward
+        if: ${{ !cancelled() && steps.datos.outcome == 'success' && steps.m.outputs.mode == 'full' }}
+        continue-on-error: true
+        run: python3 code/pipeline/candidatas.py --data data
       - name: Publicar (un solo commit, sin historia)
         # si fallan las estrategias, los datos se publican igual (la corrida queda en rojo)
         if: ${{ !cancelled() && steps.datos.outcome == 'success' }}

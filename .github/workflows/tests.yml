@@ -13,4 +13,9 @@ jobs:
       - uses: actions/checkout@v4
       - run: python3 tests.py
       - run: python3 tests_datos.py
-      - run: python3 -m py_compile pipeline/fetch.py pipeline/strategies.py
+      - run: python3 -m py_compile pipeline/fetch.py pipeline/strategies.py pipeline/ampliado.py pipeline/candidatas.py
+      - name: Prueba temporal de fuentes (se quita antes del merge)
+        run: |
+          mkdir -p /tmp/d/hist/us /tmp/d/hist/crypto
+          python3 pipeline/ampliado.py --out /tmp/d --solo INTC,TSM,CAT,MSTR,NU
+          wc -l /tmp/d/hist/us/*.csv; head -3 /tmp/d/hist/us/INTC.csv; tail -3 /tmp/d/hist/us/INTC.csv; cat /tmp/d/hist/us_dividends.json /tmp/d/hist/ampliado_meta.json

@@ -16,6 +16,8 @@ Comandos:
   carry    pesos del shadow book de carry en pesos
   shadow   marca y rebalancea un shadow book
   replay   simula una idea (rechazada o con otra política de salida) sobre un path de cierres
+  twins    compara una idea con entradas al azar del mismo instrumento (gemelos)
+  score    puntúa en lote ideas e hipótesis: resultado, stop por toque y por cierre, otras políticas, gemelos y Brier de prob_t1
 
 Cambios 1.5 (2026-12-13): el núcleo sistemático (sleeve systematic) no suma riesgo a stop ni concentración por emisor
 (se controla por VaR/CVaR, margen y su tope); size del núcleo devuelve el delta contra lo que ya hay (banda de 2 puntos);
@@ -34,6 +36,12 @@ o una orden, sin ejecutar nada (BO_20261218_1); error explícito si un CFD usa l
 Cambios 1.9 (2026-12-20, CIOW_20261219_1, decisión de Gastón): el núcleo sistemático también se opera con CEDEARs especie D
 (asset_class cedear, ccy USD, sin apalancar): validate lo acepta y size lo limita por el cash disponible (neto de las compras
 pendientes) en lugar del margen. El tope del núcleo (limits.max_systematic_notional) baja a 60% del NAV en params.
+Cambios 2.0 (2026-12-23, decisiones de Gastón): modo exploración: sleeve exploration con cupo propio (params.exploration) y registro de
+hipótesis sin capital (status hypothesis, EXT_20261213_5); toda idea declara prob_t1 y stop_basis (CIOW_20261219_3); comandos twins (gemelos
+al azar, CLAUDE_20261223_2) y score (puntúa ideas e hipótesis en lote); freno a rupturas alcistas de EE.UU. con volatilidad alta
+(CLAUDE_20261223_1); financiación supuesta y ruteo de CFDs de acciones (EQ_20261216_2); SPY y 60/40 con dividendos (CIOW_20261219_2);
+carry_v5 (AR_20261216_2). Técnicas: sector sin el núcleo (CIO_20261222_1), fecha del NAV y barra oficial en el benchmark (CIO_20261221_1),
+aviso de órdenes MKT con barra provisoria (BO_20261221_1), edad de cada dato del régimen (MAC_20261221_1).
 
 Convenciones:
   qty en unidades del instrumento; valor = qty * px * multiplier (bonos y letras cotizan por 100 VN -> multiplier 0.01;
@@ -43,7 +51,7 @@ Convenciones:
 import argparse, csv, json, math, os, copy
 import datetime as dt
 
-ENGINE_VERSION = "1.9"
+ENGINE_VERSION = "2.0"
 DERIV = {"cfd", "fx_cfd"}
 EPS = 1e-9
 AR_CLASSES = {"stock_ar", "bond", "on", "letra"}  # riesgo Argentina por instrumento (charter sección 5), no por venue
@@ -184,6 +192,8 @@ class Prices:
         m = d.get("mep") or {}
         self.mep = m.get("value") if isinstance(m, dict) else m
         self.mep_source = m.get("source") if isinstance(m, dict) else None
+        self.dividends = d.get("dividends")  # dividendos de los índices de referencia (capa de datos)
+        self.d_base = None
         self.rules = d.get("rules")  # estado de las reglas (capa de datos): lo usa CP-1 para los rangos de sleeves
         self.mep_by_date = d.get("mep_by_date", {})
         self.asof = d.get("asof")
@@ -318,6 +328,9 @@ class Book:
             "exit_qty": 0.0, "exit_value": 0.0, "last_eval": str(day), "last_fin_date": str(day),
             "last_px": px, "last_date": str(day), "px_source": src, "charter_version": o.get("charter_version"),
         }
+        for k_ in ("stop_basis", "stop_basis_sim", "prob_t1", "origen"):
+            if o.get(k_) is not None:
+                pos[k_] = o[k_]
         self.st["positions"].append(pos)
         led = self.ledger(day, idea_id=o.get("idea_id"), pos_id=pos["pos_id"], instrument=o["instrument"],
                           venue=o.get("venue"), side="BUY" if s > 0 else "SELL", qty=q, px=px, ccy=ccy,
@@ -414,6 +427,13 @@ class Book:
                 q = 0.0
 
         stop = pos.get("stop")
+        if pos.get("stop_basis_sim") == "cierre":  # sólo replay (CIOW_20261219_3): el stop se mira al cierre; la ejecución del libro no cambia
+            take_targets(only_gap=False)
+            if q > EPS and pos.get("stop") is not None and ((s > 0 and c <= pos["stop"]) or (s < 0 and c >= pos["stop"])):
+                exits.append((q, c * (1 - s * sl), stop_reason()))
+                return exits
+            gap_adv = touched_adv = lambda lvl: False
+            stop = None
         if stop is not None and gap_adv(stop):  # apertura más allá del stop: sale a la apertura
             return [(q, o * (1 - s * sl), stop_reason())]
         take_targets(only_gap=True)  # targets superados en la apertura se llenan primero
@@ -617,6 +637,9 @@ class Book:
                             xp = c * (1 - s * sl)
                         else:
                             xp = (min(px, pos["stop"]) if s > 0 else max(px, pos["stop"])) * (1 - s * sl)
+                        if o.get("stop_basis_sim") == "cierre":
+                            hit = (s > 0 and c <= pos["stop"]) or (s < 0 and c >= pos["stop"])
+                            xp = c * (1 - s * sl)
                         if hit:
                             self.exit_position(pos, pos["qty"], day, xp, "stop", (src or "") + " (OHLC, mismo día)")
                         pos["last_eval"] = str(day)
@@ -688,14 +711,20 @@ class Book:
                                             % (pos["instrument"], day, stop0 if al[-1]["nivel"] is not None else "el objetivo o el plazo", motivo, ex[-1][1], al[-1]["efecto_nav_usd"]))
                 break
         for o in ordenes:
-            if o.get("action") or str(o.get("type", "MKT")).upper() not in ("LMT", "STOP"):
+            if o.get("action"):
                 continue
+            mkt = str(o.get("type", "MKT")).upper() not in ("LMT", "STOP")
             for day, c, bar, src in provisorias(o["instrument"], o):
                 if day < start_day(o) or (o.get("valid_until") and day > D(o["valid_until"])):
                     continue
-                px = self.fill_price(o, c, bar)
+                px = self.fill_price(o, c, None if mkt else bar)  # MKT: la apertura provisoria no es real, se estima con el cierre
                 if px is None:
                     continue
+                if mkt:
+                    al.append({"tipo": "mkt_pendiente_barra_provisoria", "idea_id": o.get("idea_id"), "instrument": o["instrument"], "sleeve": o.get("sleeve"), "fecha": str(day),
+                               "barra": {"c": c}, "fuente": src, "qty": o.get("qty"), "px_estimado": rnd(px, 6)})
+                    self.out["audit"].append("orden a mercado de %s: se llena con la barra oficial del %s (precio estimado %.4f)" % (o["instrument"], day, px))
+                    break
                 al.append({"tipo": "fill_posible_con_barra_provisoria", "idea_id": o.get("idea_id"), "instrument": o["instrument"], "fecha": str(day), "nivel": o.get("price"),
                            "barra": bar or {"c": c}, "fuente": src, "qty": o.get("qty"), "px_estimado": rnd(px, 6)})
                 self.out["warnings"].append("FILL POSIBLE con barra provisoria: %s del %s toca %s; se registra con la barra oficial" % (o["instrument"], day, o.get("price")))
@@ -768,11 +797,38 @@ def rules_state(st, px, nav_day, out):
     return None
 
 
-def mark_and_metrics(st, p, px, asof, out):
-    days = [d for i in px.items for d, _ in px.series(i)[0]]
-    nav_day = max(days) if days else asof
-    if nav_day > asof:
-        nav_day = asof
+def nav_date(st, px, asof):
+    """Último día con precio de algo que el libro tiene, tenía o quiere comprar, o del benchmark (SPY). Las series que el libro no usa
+    (p. ej. cripto un domingo, sin cripto en cartera) no mueven la fecha del NAV (CIO_20261221_1)."""
+    objs = {x["instrument"]: x for x in st.get("positions", []) + st.get("pending_orders", []) if x.get("instrument")}
+    days = [d for i, o in objs.items() for d, _ in px.series(i, o)[0]] + [d for k in ("SPY.US", "SPY") if k in px.items for d, _ in px.series(k)[0]]
+    days = days or [d for i in px.items for d, _ in px.series(i)[0]]
+    prev = ((st.get("engine") or {}).get("last_nav") or {}).get("date")
+    day = min(max(days), asof) if days else asof
+    return max(day, D(prev)) if prev and D(prev) <= asof else day  # el NAV no retrocede de fecha
+
+
+def dividendos_bench(b, px, d):
+    """Factor de reinversión de los dividendos de SPY desde la base del benchmark (CIOW_20261219_2). px.dividends: {"SPY.US": [{ex, monto}]}."""
+    ap = b.setdefault("div_aplicados", [])
+    f = float(b.get("spy_div_factor") or 1.0)
+    f6 = float(b.get("b6040_div_factor") or 1.0)
+    ser = dict(px.series("SPY.US")[0])
+    base = D(b["base_date"]) if b.get("base_date") else D(px.d_base) if px.d_base else None
+    for v in (px.dividends or {}).get("SPY.US") or []:
+        ex = D(v["ex"])
+        if str(ex) in ap or ex > d or (base and ex <= base):
+            continue
+        c = ser.get(ex) or b.get("spy_last")
+        y = float(v["monto"]) / c
+        f, f6 = f * (1 + y), f6 * (1 + 0.6 * y)
+        ap.append(str(ex))
+    b["spy_div_factor"], b["b6040_div_factor"] = f, f6
+    return f, f6
+
+
+def mark_and_metrics(st, p, px, asof, out, nav_day=None):
+    nav_day = nav_day or nav_date(st, px, asof)
     reg = p.regime(st.get("regime"))
     expo = {"by_sleeve": {}, "by_issuer": {}, "by_sector": {}, "by_country": {}, "by_asset_class": {}, "by_ccy": {}, "by_venue": {}}
     mv_sum, gross, net, open_risk, crypto, opt_prem, margin = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
@@ -820,7 +876,7 @@ def mark_and_metrics(st, p, px, asof, out):
             opt_prem += notional
         country = country_of(pos)
         for key, val in (("by_sleeve", pos.get("sleeve") or "otro"), ("by_issuer", None if core else (pos.get("issuer") or pos["instrument"])),
-                         ("by_sector", pos.get("sector") or "s/d"), ("by_country", country),
+                         ("by_sector", None if core else (pos.get("sector") or "s/d")), ("by_country", country),
                          ("by_asset_class", pos["asset_class"]), ("by_ccy", pos["ccy"]), ("by_venue", pos.get("venue") or "s/d")):
             if val is None:
                 continue  # el núcleo queda fuera de la concentración por emisor / ETF amplio (charter sección 5)
@@ -853,6 +909,12 @@ def mark_and_metrics(st, p, px, asof, out):
         st["mep_source"] = "%s (precios al %s)" % (px.mep_source, px.asof or asof)
     if expo["by_sleeve"].get("systematic"):
         sl["systematic"] = {"pct": pct(expo["by_sleeve"]["systematic"]), "range": [0, p.d["limits"].get("max_systematic_notional", 1.5) * 100], "nota": "nocional del núcleo por regla"}
+    cfg_x = p.d.get("exploration") or {}
+    xs = [x for x in live if x.get("sleeve") == "exploration"]
+    if cfg_x:
+        rx = sum(x.get("risk_to_stop_usd") or 0.0 for x in xs)
+        sl["exploration"] = {"pct": pct(expo["by_sleeve"].get("exploration", 0.0)), "range": [0, cfg_x["max_notional"] * 100], "posiciones": len(xs), "max_posiciones": cfg_x["max_positions"],
+                             "riesgo_abierto_pct": pct(rx), "max_riesgo_pct": cfg_x["max_open_risk"] * 100, "nota": "cupo de exploración: ideas chicas para juntar evidencia"}
     st["sleeves"] = sl
     st["gross_cap_pct"] = reg["gross"]
     act = [b["name"] for b in p.d["breakers"] if st["dd_pct"] <= b["dd"]]
@@ -866,18 +928,30 @@ def mark_and_metrics(st, p, px, asof, out):
     d, c, _ = px.last("SPY.US") if "SPY.US" in px.items else px.last("SPY")  # capa de datos: EE.UU. con sufijo .US
     if c is not None:
         if "spy_base" not in b:
-            b.update(spy_base=c, spy_last=c, spy_last_date=str(d), b6040=1.0, b6040x=1.0)
+            b.update(spy_base=c, spy_last=c, spy_last_date=str(d), b6040=1.0, b6040x=1.0, base_date=str(d))
         else:
             if "b6040x" not in b:  # estados anteriores a 1.6: 60/40 sin interés desde la semilla de params
                 b["b6040x"] = float((p.d.get("seeds") or {}).get("b6040_ex_interest", b["b6040"]))
+            pv = b.get("prev")
+            if d == D(b["spy_last_date"]) and pv and abs(c - b["spy_last"]) > EPS:
+                out["audit"].append("benchmark: cierre de SPY del %s corregido de %s a %s (barra oficial)" % (d, b["spy_last"], c))
+                b.update({k: pv[k] for k in ("spy_last", "spy_last_date", "b6040", "b6040x")})  # se rehace el último tramo con la barra oficial
             if d > D(b["spy_last_date"]):
+                b["prev"] = {k: b[k] for k in ("spy_last", "spy_last_date", "b6040", "b6040x")}
                 r = c / b["spy_last"] - 1
                 days_ = (d - D(b["spy_last_date"])).days
                 b["b6040"] *= 1 + 0.6 * r + 0.4 * p.d["cash_rate_usd"] * days_ / 365.0
                 b["b6040x"] *= 1 + 0.6 * r
                 b["spy_last"], b["spy_last_date"] = c, str(d)
     fo = p.d.get("bench_first_open") or {}
-    bench = {"spy_close": b.get("spy_last"), "spy_cum_pct": rnd((b["spy_last"] / b["spy_base"] - 1) * 100, 3) if b.get("spy_base") else None,
+    fdiv = fdiv6 = None
+    if b.get("spy_last") and px.dividends is not None:
+        b.setdefault("base_date", str((p.d.get("seeds") or {}).get("bench_base_date") or b["spy_last_date"]))
+        fdiv, fdiv6 = dividendos_bench(b, px, D(b["spy_last_date"]))
+    bench = {"spy_tr_cum_pct": rnd((b["spy_last"] / b["spy_base"] * fdiv - 1) * 100, 3) if fdiv else None,
+             "b6040_tr_cum_pct": rnd((b["b6040"] * fdiv6 - 1) * 100, 3) if fdiv6 else None,
+             "b6040_ex_interes_tr_cum_pct": rnd((b["b6040x"] * fdiv6 - 1) * 100, 3) if fdiv6 else None,
+             "spy_close": b.get("spy_last"), "spy_cum_pct": rnd((b["spy_last"] / b["spy_base"] - 1) * 100, 3) if b.get("spy_base") else None,
              "b6040_cum_pct": rnd((b["b6040"] - 1) * 100, 3) if b.get("b6040") else None,
              "b6040_ex_interes_cum_pct": rnd((b["b6040x"] - 1) * 100, 3) if b.get("b6040x") else None,
              "spy_desde_primera_apertura_pct": rnd((b["spy_last"] / float(fo["spy_open"]) - 1) * 100, 3) if fo.get("spy_open") and b.get("spy_last") else None}
@@ -916,27 +990,110 @@ def cmd_step(a):
     if px.mep is None and any(x.get("ccy") == "ARS" for x in st.get("positions", []) + st.get("pending_orders", [])):
         out["warnings"].append("falta MEP: no se pueden valuar posiciones en ARS")
     bk = Book(st, p, px, out)
-    days = [d for i in px.items for d, _ in px.series(i)[0]]
-    nav_day = min(max(days), asof) if days else asof
+    nav_day = nav_date(st, px, asof)
     bk.accrue_cash(nav_day)
     bk.run(events, asof)
     bk.accrue(nav_day)
-    mark_and_metrics(st, p, px, asof, out)
+    mark_and_metrics(st, p, px, asof, out, nav_day)
     out["state"] = st
     jdump(out, a.out)
 
 
 # ---------------- validación de ideas (charter secciones 6, 8 y 9) ----------------
 ASSET_CLASSES = {"stock_ar", "cedear", "bond", "on", "letra", "option", "cfd", "fx_cfd", "crypto"}
-SLEEVES = {"core", "tactical", "opportunistic", "systematic"}
+SLEEVES = {"core", "tactical", "opportunistic", "systematic", "exploration"}
+REGLAS_20 = (1, 13)  # desde esta versión del charter toda idea declara prob_t1 y stop_basis
+
+
+def _version(v):
+    try:
+        return tuple(int(x) for x in str(v).lstrip("v").split(".")[:2])
+    except ValueError:
+        return (0, 0)
+
+
+def chequeos_20(p, idea, E, W, C):
+    """Reglas del charter 1.13 comunes a ideas e hipótesis: probabilidad declarada, base del stop y freno a rupturas con volatilidad alta."""
+    g = idea.get
+    hip = g("status") == "hypothesis"
+    exige = hip or _version(g("charter_version")) >= REGLAS_20
+    pr = g("prob_t1")
+    if pr is None:
+        (E if exige else W).append("falta prob_t1 (probabilidad, entre 0 y 1, de tocar T1 antes que el stop dentro del horizonte)")
+    else:
+        try:
+            if not 0 < float(pr) < 1:
+                E.append("prob_t1 tiene que estar entre 0 y 1 (es %s)" % pr)
+        except (TypeError, ValueError):
+            E.append("prob_t1 tiene que ser un número")
+    sb = g("stop_basis")
+    if sb not in ("toque", "cierre"):
+        (E if exige else W).append("falta stop_basis: 'toque' o 'cierre' (cómo se invalida la tesis; el libro ejecuta por toque)")
+    elif sb == "toque" and "cierre" in str(g("invalidation") or "").lower():
+        W.append("la invalidación habla de un cierre y stop_basis dice 'toque': revisar cuál es")
+    tec = g("technical") if isinstance(g("technical"), dict) else {}
+    ent = g("entry") or {}
+    ruptura = g("strategy_tag") == "us_technical_breakout" and "retroceso" not in str(tec.get("setup") or g("setup") or "").lower()
+    ruptura = ruptura or "ruptura" in str(tec.get("setup") or g("setup") or "").lower() or str(ent.get("type", "")).upper() == "STOP"
+    us = str(g("instrument") or "").endswith(".US") or g("asset_class") == "cedear"
+    if ruptura and us and sgn(g("direction", "long")) > 0:
+        vp, lim = tec.get("atr_pctl_1y", g("atr_pctl_1y")), p.d.get("breakout_vol_pctl_max", 0.80)
+        if vp is None:
+            (W if hip or not exige else E).append("ruptura alcista en EE.UU. sin atr_pctl_1y (quotes/technicals.json)")
+        elif float(vp) > lim:
+            C["frenada_por_volatilidad"] = True
+            (W if hip else E).append("ruptura alcista con volatilidad alta (percentil %.2f > %.2f): no se compra; registrala como hipótesis (charter sección 15)" % (float(vp), lim))
+
+
+def validate_hipotesis(p, idea, prices=None):
+    """Hipótesis sin capital (charter sección 6): pocos campos, pero con niveles que se puedan puntuar después sin discusión."""
+    E, W, C = [], [], {}
+    g = idea.get
+    for f in ("id", "head", "instrument", "direction", "strategy_tag", "entry", "stop", "targets", "motivo"):
+        if g(f) in (None, "", []):
+            E.append("falta el campo %s" % f)
+    if not (g("horizon_days") or g("horizon_until")):
+        E.append("falta horizon_days u horizon_until")
+    if g("strategy_tag") and g("strategy_tag") not in (p.d.get("exit_policy_by_tag") or {}):
+        E.append("strategy_tag fuera de la lista del charter: %s" % g("strategy_tag"))
+    chequeos_20(p, idea, E, W, C)
+    try:
+        px, stop, T = float((g("entry") or {}).get("price") or g("ref_px")), float(g("stop")), [float(x) for x in g("targets") or []]
+    except (TypeError, ValueError):
+        E.append("entrada, stop y targets tienen que ser números (entry.price o ref_px)")
+        return {"ok": False, "errors": E, "warnings": W, "computed": C}
+    s = sgn(g("direction", "long"))
+    if not T or not (s * (px - stop) > 0 and s * (T[0] - px) > 0):
+        E.append("niveles del lado equivocado (stop %s, entrada %s, T1 %s, %s)" % (stop, px, T[:1], "venta" if s < 0 else "compra"))
+    else:
+        C["rr"] = rnd(abs(T[0] - px) / abs(px - stop), 3)
+        C["prob_t1_neutral"] = rnd(abs(px - stop) / (abs(px - stop) + abs(T[0] - px)), 3)  # la de un precio sin tendencia ni costos
+        if g("prob_t1") is not None and abs(float(g("prob_t1")) - C["prob_t1_neutral"]) > 0.25:
+            W.append("prob_t1 %.2f muy lejos de la neutral %.2f que da la distancia a los niveles: justificala" % (float(g("prob_t1")), C["prob_t1_neutral"]))
+    if g("atr") and s * (px - stop) > 0 and s * (px - stop) / float(g("atr")) < 0.75:
+        W.append("stop a menos de 0,75 ATR: dentro del ruido")
+    if prices is not None:
+        d, last, _ = prices.last(g("instrument"), idea)
+        if not last:
+            E.append("sin historia de %s en la capa de datos: la hipótesis no se podría puntuar" % g("instrument"))
+        else:
+            C.update(last_px=last, last_date=str(d), entry_vs_last_pct=rnd((px / last - 1) * 100, 2))
+            if abs(px / last - 1) > 0.30:
+                E.append("entrada %.4f a %.0f%% del último precio %.4f: probable error de unidades o especie" % (px, (px / last - 1) * 100, last))
+    if not g("data_refs"):
+        W.append("faltan data_refs")
+    return {"ok": not E, "errors": E, "warnings": W, "computed": C}
 
 
 def validate_idea(p, idea, prices=None):
     """Errores (bloquean) y advertencias de una idea antes de registrarla o dimensionarla."""
     E, W, C = [], [], {}
     g = idea.get
+    if g("status") == "hypothesis":
+        return validate_hipotesis(p, idea, prices)
     if g("sleeve") == "systematic":
         return validate_systematic(p, idea, prices)
+    XP = (p.d.get("exploration") or {}) if g("sleeve") == "exploration" else None
     for f in ("id", "head", "sleeve", "strategy_tag", "venue", "instrument", "asset_class", "direction", "entry",
               "stop", "targets", "conviction", "ccy", "thesis", "invalidation"):
         if g(f) in (None, "", []):
@@ -985,8 +1142,9 @@ def validate_idea(p, idea, prices=None):
     rr = abs(T[0] - px) / risk if risk > EPS else 0.0
     C["rr"] = rnd(rr, 3)
     pol = p.policy_for(tag, g("exit_policy"))
-    if sleeve in ("tactical", "opportunistic") and pol != "carry_hold" and rr < p.d["limits"]["min_rr"] and not g("rr_justification"):
-        E.append("rr %.2f < %s en %s sin rr_justification" % (rr, p.d["limits"]["min_rr"], sleeve))
+    min_rr, hurdle = (XP["min_rr"], XP["cost_hurdle_mult"]) if XP else (p.d["limits"]["min_rr"], p.d["cost_hurdle_mult"])
+    if (sleeve in ("tactical", "opportunistic") or XP) and pol != "carry_hold" and rr < min_rr - 1e-6 and not (g("rr_justification") and not XP):
+        E.append("rr %.2f < %s en %s sin rr_justification" % (rr, min_rr, sleeve))
     if g("rr") is not None and abs(float(g("rr")) - rr) > 0.15:
         W.append("rr declarado %s distinto del calculado %.2f" % (g("rr"), rr))
     hd = g("horizon_days") or 0
@@ -994,8 +1152,17 @@ def validate_idea(p, idea, prices=None):
     move = abs(T[0] - px) / px
     C.update(rt_cost_pct=rnd(rt * 100, 3), move_to_t1_pct=rnd(move * 100, 3), hurdle_mult=rnd(move / rt, 2) if rt else None,
              exit_policy=pol, family=p.family(tag))
-    if move < p.d["cost_hurdle_mult"] * rt and not g("hurdle_override_reason"):
-        E.append("no pasa el hurdle de costos: movimiento a T1 %.2f%% < %sx costo %.2f%%" % (move * 100, p.d["cost_hurdle_mult"], rt * 100))
+    if move < hurdle * rt and not g("hurdle_override_reason"):
+        E.append("no pasa el hurdle de costos: movimiento a T1 %.2f%% < %sx costo %.2f%%" % (move * 100, hurdle, rt * 100))
+    dias = hd or ((D(g("horizon_until")) - D(g("created_at") or dt.date.today())).days if g("horizon_until") else 0)
+    if XP and dias > XP["max_horizon_days"]:
+        E.append("exploración: horizonte de %s días, máximo %s (el cupo es para cerrar casos rápido)" % (dias, XP["max_horizon_days"]))
+    if XP and s < 0 and ac not in DERIV:
+        E.append("exploración: las ventas van sólo por CFD")
+    tope = p.d.get("cfd_stock_max_days")
+    if ac == "cfd" and g("margin_class") == "stock" and s > 0 and tope and dias > tope and not g("ruteo_justificacion"):
+        E.append("CFD de acción a %s días: desde %s días conviene el CEDEAR en dólares (charter sección 8) o agregá ruteo_justificacion" % (dias, tope))
+    chequeos_20(p, idea, E, W, C)
     if g("atr"):
         k = risk / float(g("atr"))
         C["stop_atr"] = rnd(k, 2)
@@ -1205,11 +1372,14 @@ def cmd_size(a):
 
     lo, hi = p.d["risk_per_idea"].get(sleeve, p.d["risk_per_idea"]["tactical"])
     target_risk = (lo + hi) / 2.0
+    XP = (p.d.get("exploration") or {}) if sleeve == "exploration" else None
+    if XP:
+        target_risk = XP["risk_per_idea"]
     br = st.get("breakers_active") or []
-    if any("dd8" in b for b in br) and sleeve == "opportunistic":
+    if any("dd8" in b for b in br) and sleeve in ("opportunistic", "exploration"):
         target_risk *= 0.5
     gross_cap = reg["gross"] * (0.75 if any("dd12" in b for b in br) else 1.0)
-    chk("breaker_sin_oportunisticas", sleeve, "no opportunistic con dd12", not (sleeve == "opportunistic" and any(("dd12" in b) or ("dd18" in b) or ("dd20" in b) for b in br)))
+    chk("breaker_sin_oportunisticas", sleeve, "no opportunistic ni exploration con dd12", not (sleeve in ("opportunistic", "exploration") and any(("dd12" in b) or ("dd18" in b) or ("dd20" in b) for b in br)))
     chk("breaker_solo_core", sleeve, "sólo core/hedge con dd18", not (any(("dd18" in b) or ("dd20" in b) for b in br) and sleeve != "core" and tag not in ("hedge", "gold_hedge")))
     risk_unit = ((abs(px - float(stop)) + p.d["atr_buffer"] * atr) * m * fx if stop is not None else unit) + rt * unit
     if sleeve == "core":
@@ -1232,7 +1402,7 @@ def cmd_size(a):
         o_not = float(o["qty"]) * o_px * float(o.get("multiplier", 1)) * o_fx
         o_pct = o_not / nav * 100
         o_core = o.get("sleeve") == "systematic"
-        for key, val in (("by_issuer", None if o_core else (o.get("issuer") or o["instrument"])), ("by_sector", o.get("sector") or "s/d"),
+        for key, val in (("by_issuer", None if o_core else (o.get("issuer") or o["instrument"])), ("by_sector", None if o_core else (o.get("sector") or "s/d")),
                          ("by_country", country_of(o)), ("by_sleeve", o.get("sleeve") or "otro")):
             if val is None:
                 continue
@@ -1253,7 +1423,7 @@ def cmd_size(a):
     issuer = idea.get("issuer") or idea["instrument"]
     lim_iss = L["max_broad_etf"] if idea.get("broad_etf") else L["max_issuer"]
     caps["emisor"] = max(0.0, lim_iss * nav - (ex.get("by_issuer", {}).get(issuer, 0) or 0) / 100.0 * nav) / unit
-    if idea.get("sector"):
+    if idea.get("sector") and not idea.get("broad_etf"):
         caps["sector"] = max(0.0, L["max_sector"] * nav - (ex.get("by_sector", {}).get(idea["sector"], 0) or 0) / 100.0 * nav) / unit
     country = country_of(idea)
     if country == "AR":
@@ -1263,7 +1433,20 @@ def cmd_size(a):
     if ac == "option" and s > 0:
         caps["prima_opciones"] = max(0.0, L["max_option_premium"] * nav - (st.get("option_premium_pct") or 0) / 100.0 * nav) / unit
     caps["exposicion_bruta"] = max(0.0, gross_cap / 100.0 * nav - ((st.get("gross_pct") or 0) - sys_now) / 100.0 * nav) / unit
-    sl_hi = reg["sleeves"].get(sleeve, [0, 100])[1]
+    sl_hi = XP["max_notional"] * 100 if XP else reg["sleeves"].get(sleeve, [0, 100])[1]
+    if XP:
+        vivas = [x for x in st.get("positions", []) if not x.get("closed") and x.get("sleeve") == "exploration"]
+        pend = [o for o in st.get("pending_orders", []) if o.get("sleeve") == "exploration" and not o.get("action")]
+        rx = sum(float(x.get("risk_to_stop_usd") or 0) for x in vivas)
+        for o in pend:
+            if o.get("stop") is not None:
+                rx += float(o["qty"]) * abs(float(o.get("price") or o.get("ref_px")) - float(o["stop"])) * float(o.get("multiplier", 1)) * fxu(o.get("ccy", "USD"), mep)
+        caps["peso_exploracion"] = XP["max_weight"] * nav / unit
+        caps["riesgo_exploracion"] = max(0.0, XP["max_open_risk"] * nav - rx) / risk_unit
+        chk("cupo_exploracion", len(vivas) + len(pend), "menos de %s abiertas o pendientes" % XP["max_positions"], len(vivas) + len(pend) < XP["max_positions"])
+        mismos = [x.get("issuer") or x["instrument"] for x in vivas + pend]
+        chk("exploracion_un_caso_por_emisor", issuer, "sin otra exploración del mismo emisor", issuer not in mismos)
+        chk("exploracion_sin_crisis", reg_name, "en CRISIS sólo ventas o coberturas", reg_name != "CRISIS" or s < 0)
     caps["rango_sleeve"] = max(0.0, sl_hi / 100.0 * nav - (ex.get("by_sleeve", {}).get(sleeve, 0) or 0) / 100.0 * nav) / unit
     if idea.get("adv_usd"):
         caps["liquidez"] = L["liquidity_frac"] * float(idea["adv_usd"]) / unit
@@ -1282,11 +1465,12 @@ def cmd_size(a):
     risk_usd = qty * risk_unit
     chk("cantidad_minima", qty, ">= lote %s" % lot, qty >= lot - EPS)
     move = abs(T[0] - px) / px if T else 0.0
-    chk("hurdle_costos", move, ">= %sx costo ida y vuelta (%.2f%%)" % (p.d["cost_hurdle_mult"], rt * 100), move >= p.d["cost_hurdle_mult"] * rt)
+    hurdle, min_rr = (XP["cost_hurdle_mult"], XP["min_rr"]) if XP else (p.d["cost_hurdle_mult"], L["min_rr"])
+    chk("hurdle_costos", move, ">= %sx costo ida y vuelta (%.2f%%)" % (hurdle, rt * 100), move >= hurdle * rt)
     if stop is not None and T:
         rr = abs(T[0] - px) / abs(px - float(stop)) if abs(px - float(stop)) > EPS else 0
-        need = sleeve in ("tactical", "opportunistic") and policy != "carry_hold"
-        chk("rr_minimo", rr, ">= %s" % L["min_rr"], rr >= L["min_rr"] or not need, hard=need)
+        need = sleeve in ("tactical", "opportunistic", "exploration") and policy != "carry_hold"
+        chk("rr_minimo", rr, ">= %s" % min_rr, rr >= min_rr - 1e-6 or not need, hard=need)
     chk("stop_definido", stop, "obligatorio", stop is not None)
     chk("veto_risk", idea.get("id"), "sin veto", not any(v in vetoes for v in (idea.get("id"), idea["instrument"])))
     val = validate_idea(p, idea, Prices(jload(a.prices)) if getattr(a, "prices", None) else None)
@@ -1294,6 +1478,7 @@ def cmd_size(a):
     warns.extend(val["warnings"])
     if sleeve != "core" and risk_usd < 0.5 * target_risk * nav and qty >= lot:
         warns.append("tamaño menor al objetivo por el límite '%s'" % binding)
+    chk("no_es_hipotesis", idea.get("status"), "una hipótesis no recibe capital", idea.get("status") != "hypothesis")
     ok = all(c["ok"] for c in checks if c["hard"])
     jdump({"engine_version": ENGINE_VERSION, "ok": ok, "qty": qty, "binding_constraint": binding,
            "notional_usd": rnd(notional), "risk_usd": rnd(risk_usd), "risk_pct": rnd(risk_usd / nav * 100, 3),
@@ -1322,10 +1507,21 @@ def cmd_check(a):
     row("riesgo_argentina_pct", ex.get("by_country", {}).get("AR"), L["max_country_ar"] * 100)
     row("cripto_pct", st.get("crypto_pct"), L["max_crypto"] * 100)
     row("prima_opciones_pct", st.get("option_premium_pct"), L["max_option_premium"] * 100)
+    x_ = (st.get("sleeves") or {}).get("exploration")
+    if x_ and p.d.get("exploration"):
+        row("exploracion_nocional_pct", x_.get("pct"), p.d["exploration"]["max_notional"] * 100)
+        row("exploracion_riesgo_abierto_pct", x_.get("riesgo_abierto_pct"), p.d["exploration"]["max_open_risk"] * 100)
+        row("exploracion_posiciones", x_.get("posiciones"), p.d["exploration"]["max_positions"])
     broad = {x.get("issuer") or x["instrument"] for x in st.get("positions", []) if x.get("broad_etf") and x.get("sleeve") != "systematic"}
     for k, v in (ex.get("by_issuer") or {}).items():
         row("emisor:" + k, v, (L["max_broad_etf"] if k in broad else L["max_issuer"]) * 100)
+    sis = {}
+    if _version((st.get("engine") or {}).get("version")) < (2, 0):  # estados anteriores a 2.0 traen el núcleo dentro de by_sector
+        for x in st.get("positions", []):
+            if x.get("sleeve") == "systematic" and st.get("nav_usd"):
+                sis[x.get("sector") or "s/d"] = sis.get(x.get("sector") or "s/d", 0) + (x.get("notional_usd") or 0) / st["nav_usd"] * 100
     for k, v in (ex.get("by_sector") or {}).items():
+        v = max(0.0, (v or 0) - sis.get(k, 0))
         if k != "s/d":
             row("sector:" + k, v, L["max_sector"] * 100)
     for k, rg in sleeve_ranges(reg, bool((st.get("rules_state") or {}).get("en_cash"))).items():
@@ -1460,7 +1656,10 @@ def cmd_carry(a):
     be = (1 + tem) / (1 + cer_real) - 1 if cer_real is not None else None
     cer_nominal = (1 + cer_real) * (1 + infl) - 1 if (cer_real is not None and infl is not None) else None
     spread_cer = cer_nominal - dev if cer_nominal is not None else None
-    v4 = str(i.get("rule_version") or "") == "carry_v4"
+    v5 = str(i.get("rule_version") or "") == "carry_v5"  # carry_v4 con la tasa del bono CER medida con un precio estable (AR_20261216_2)
+    v4 = v5 or str(i.get("rule_version") or "") == "carry_v4"
+    if v5 and i.get("cer_real_source") not in ("mediana_3r", "punto_medio"):
+        raise SystemExit("carry_v5 necesita cer_real_source: 'mediana_3r' o 'punto_medio' (de quotes/ar_curves.json)")
     band = cfg.get("choice_band_monthly", 0.0005)
     prev = i.get("prev_choice") if i.get("prev_choice") in ("fija", "cer") else None
     choice, tk, spread = "fija", i["ticker"], spread_fija
@@ -1526,7 +1725,9 @@ def cmd_carry(a):
                 "(cer_rt_cost_pct) y plazo, y (3) banda de indiferencia de %.2f%% mensual alrededor del umbral fija/CER (inflación esperada contra "
                 "breakeven menos %.2f%%): se cambia de rama sólo si la diferencia supera la banda respecto de la elección previa (prev_choice)"
                 % (band * 100, margin * 100))
-        extra = {"spread_ref": rnd(spread, 5), "spread_market": rnd(spread_mkt, 5), "hurdle_monthly": rnd(hurdle, 5), "fx_ok": fx_ok,
+        if v5:
+            rule = "carry_v5: carry_v4 con la tasa real del bono CER medida con %s, no con el último precio. %s" % ("la mediana de 3 ruedas" if i["cer_real_source"] == "mediana_3r" else "el punto medio entre compra y venta", rule)
+        extra = {"cer_real_source": i.get("cer_real_source"), "spread_ref": rnd(spread, 5), "spread_market": rnd(spread_mkt, 5), "hurdle_monthly": rnd(hurdle, 5), "fx_ok": fx_ok,
                  "exp_deval_ref": float(i["exp_deval_ref"]), "exp_deval_market": mkt, "prev_choice": prev, "choice_band_monthly": band,
                  "choice_reason": choice_reason,
                  "ramas": {k: {"spread_ref": rnd(v["spread_ref"], 5), "spread_market": rnd(v["spread_market"], 5), "hurdle_monthly": rnd(v["hurdle"], 5),
@@ -1543,7 +1744,7 @@ def cmd_carry(a):
                 "y el riesgo país no sube > %s pb en 4 semanas; fija salvo que la inflación esperada supere la breakeven fija/CER menos %.2f%%, en cuyo caso CER"
                 % (cfg["min_spread_monthly"] * 100, min_real * 100, cfg["max_rp_change_bp"], margin * 100))
         extra = {}
-    jdump({"engine_version": ENGINE_VERSION, "rule_version": "carry_v4" if v4 else "carry_v3" if v3 else "carry_v2", "rule": rule, **extra,
+    jdump({"engine_version": ENGINE_VERSION, "rule_version": "carry_v5" if v5 else "carry_v4" if v4 else "carry_v3" if v3 else "carry_v2", "rule": rule, **extra,
            "spread_monthly": rnd(spread, 5), "spread_usd_fija": rnd(spread_fija, 5), "spread_usd_cer": rnd(spread_cer, 5),
            "real_rate_monthly": rnd(real, 5), "real_ok": real_ok, "breakeven_infl_monthly": rnd(be, 5), "exp_infl_monthly": infl,
            "choice": choice, "rp_ok": rp_ok, "on": on, "weights": w, "cash_weight": 0.0 if on else 1.0, "meta": meta, "warnings": warn}, a.out)
@@ -1633,6 +1834,12 @@ def regime_score(data, asof, cfg):
         comps.append({"name": "dolar", "value": 1 if (chg is not None and chg < 0) else -1 if (chg is not None and chg > cfg["usd_off_pct"]) else 0,
                       "data": {"usd_broad": rnd(u0, 3), "chg_pct": rnd(chg, 2) if chg is not None else None, "date": d0},
                       "umbral": "+1 si cae en %d días; −1 si sube > %s%%" % (cfg["dollar_lookback_days"], cfg["usd_off_pct"])})
+    for c in comps:  # edad de cada dato (MAC_20261221_1): informa, no cambia el score
+        if (c.get("data") or {}).get("date"):
+            c["age_days"] = (D(asof) - D(c["data"]["date"])).days
+            c["stale"] = c["age_days"] > 3
+            if c["stale"]:
+                notes.append("%s usa un dato del %s (%d días)" % (c["name"], c["data"]["date"], c["age_days"]))
     score = sum(c["value"] for c in comps)
     raw = "RISK-ON" if score >= cfg["on_score"] else "RISK-OFF" if score <= cfg["off_score"] else "NEUTRAL"
     cr = cfg["crisis"]
@@ -1691,12 +1898,16 @@ def cmd_regime(a):
 
 
 # ---------------- riesgo de mercado (RSK_20261211_2; supuestos en params.risk) ----------------
+def _es_cripto(data, key):
+    return os.path.exists(os.path.join(data, "hist/crypto/%s.csv" % key))
+
+
 def _price_series(data, key, ccy=None):
     """Serie de cierres en USD de una clave del motor: .US -> hist/us, BTC/ETH/SOL -> hist/crypto, resto -> hist/ar
     (en pesos se convierte con hist/mep.csv)."""
     if key.endswith(".US"):
         ser = _csv_series(os.path.join(data, "hist/us/%s.csv" % key[:-3]))
-    elif key in ("BTC", "ETH", "SOL"):
+    elif _es_cripto(data, key):
         ser = _csv_series(os.path.join(data, "hist/crypto/%s.csv" % key))
     else:
         ser = _csv_series(os.path.join(data, "hist/ar/%s.csv" % key))
@@ -1813,7 +2024,7 @@ def cmd_risk(a):
             return v
         if key in sc:
             return val(key)
-        if ac == "crypto" or key in ("BTC", "ETH", "SOL"):
+        if ac == "crypto" or _es_cripto(a.data, key):
             return val("BTC")
         if ac == "cedear" and str((pos or {}).get("instrument", "")).endswith("D"):
             und = pos["instrument"][:-1] + ".US"
@@ -1842,7 +2053,7 @@ def cmd_risk(a):
         if pos.get("asset_class") in DERIV:
             res["liquidity"].append({"instrument": pos["instrument"], "status": "ok", "nota": "CFD: liquidez del subyacente"})
         else:
-            path = os.path.join(a.data, "hist/us/%s.csv" % k[:-3]) if k.endswith(".US") else os.path.join(a.data, "hist/crypto/%s.csv" % k) if k in ("BTC", "ETH", "SOL") else os.path.join(a.data, "hist/ar/%s.csv" % k)
+            path = os.path.join(a.data, "hist/us/%s.csv" % k[:-3]) if k.endswith(".US") else os.path.join(a.data, "hist/crypto/%s.csv" % k) if _es_cripto(a.data, k) else os.path.join(a.data, "hist/ar/%s.csv" % k)
             vols = [v for _, v in _csv_series(path, "v")][-20:]
             adv = sorted(vols)[len(vols) // 2] if vols else None
             days = float(pos["qty"]) / (cfg["liquidity_frac"] * adv) if adv else None
@@ -1942,26 +2153,24 @@ def cmd_shadow(a):
     jdump({"engine_version": ENGINE_VERSION, "book": bk, "trades": trades, "warnings": warns}, a.out)
 
 
-def cmd_replay(a):
-    """Simula una idea sobre un path de cierres con las mismas reglas que el libro real."""
-    p = Params(jload(a.params))
-    idea = jload(a.idea)
-    path = jload(a.path)
-    mep = float(a.mep) if a.mep else None
+def replay_core(p, idea, path, policy=None, mep=None, mep_by_date=None, stop_basis=None):
+    """Simula una idea sobre un path de barras diarias con las mismas reglas que el libro. stop_basis 'cierre': el stop se mira al cierre."""
     entry = idea.get("entry") or {}
     created = str(idea.get("decision_date") or idea.get("created_at") or path[0]["date"])[:10]
     hd = int(idea.get("horizon_days") or 30)
-    o = {"idea_id": idea.get("id"), "instrument": idea["instrument"], "asset_class": idea["asset_class"],
-         "ccy": idea.get("ccy", "USD"), "direction": idea.get("direction", "long"), "qty": float(idea.get("qty") or 1),
-         "multiplier": idea.get("multiplier", 1), "type": entry.get("type", "MKT"), "price": entry.get("price"),
-         "valid_from": created, "valid_until": entry.get("valid_until") or str(D(created) + dt.timedelta(days=5)),
-         "stop": idea.get("stop"), "targets": idea.get("targets"), "atr": idea.get("atr"), "lot": idea.get("lot", 1),
+    o = {"idea_id": idea.get("id"), "instrument": idea["instrument"], "asset_class": idea.get("asset_class") or "cfd",
+         "ccy": idea.get("ccy") or "USD", "direction": idea.get("direction", "long"), "qty": float(idea.get("qty") or 1),
+         "multiplier": idea.get("multiplier") or 1, "type": entry.get("type", "MKT"), "price": entry.get("price"),
+         "valid_from": created, "valid_until": str(entry.get("valid_until") or D(created) + dt.timedelta(days=5))[:10],
+         "stop": idea.get("stop"), "targets": idea.get("targets"), "atr": idea.get("atr"), "lot": idea.get("lot") or 1,
          "horizon_until": idea.get("horizon_until") or str(D(created) + dt.timedelta(days=hd)),
-         "strategy_tag": idea.get("strategy_tag"), "exit_policy": a.policy or idea.get("exit_policy"), "liquid": idea.get("liquid"),
+         "strategy_tag": idea.get("strategy_tag"), "exit_policy": policy or idea.get("exit_policy"), "liquid": idea.get("liquid"),
          "venue": idea.get("venue"), "margin_class": idea.get("margin_class")}  # sin venue, los costos eran los genéricos y no los del libro
+    if stop_basis == "cierre":
+        o["stop_basis_sim"] = "cierre"
     st = {"cash_usd": 1e12, "positions": [], "pending_orders": [o], "engine": {}}
     out = {"ledger": [], "idea_updates": [], "closed": [], "expired_orders": [], "warnings": [], "audit": []}
-    px = Prices({"items": {idea["instrument"]: {"closes": path, "ccy": idea.get("ccy", "USD"), "source": "replay"}}, "mep": {"value": mep}})
+    px = Prices({"items": {idea["instrument"]: {"closes": path, "ccy": o["ccy"], "source": "replay"}}, "mep": {"value": mep}, "mep_by_date": mep_by_date or {}})
     asof = D(path[-1]["date"])
     bk = Book(st, p, px, out)
     bk.run([], asof)
@@ -1974,12 +2183,198 @@ def cmd_replay(a):
         pos = st["positions"][0]
         c = path[-1]["c"]
         s = sgn(pos["direction"])
-        unreal = s * pos["qty"] * (float(c) - pos["entry_px"]) * pos["multiplier"] * fxu(pos["ccy"], mep)
+        unreal = s * pos["qty"] * (float(c) - pos["entry_px"]) * pos["multiplier"] * fxu(pos["ccy"], px.mep_for(asof))
         tot = pos["realized_usd"] + unreal - pos["financing_usd"]
         res.update(status="open_at_end", mark_px=c, pnl_usd=rnd(tot, 4), r_multiple=rnd(tot / pos["risk_init_usd"], 3) if pos["risk_init_usd"] else None)
     else:
         res.update(status="not_filled")
-    jdump(res, a.out)
+    return res
+
+
+def cmd_replay(a):
+    """Simula una idea sobre un path de cierres con las mismas reglas que el libro real."""
+    jdump(replay_core(Params(jload(a.params)), jload(a.idea), jload(a.path), a.policy, float(a.mep) if a.mep else None, None, a.stop_basis), a.out)
+
+
+# ---------------- gemelos al azar y puntaje en lote (CLAUDE_20261223_2, EXT_20261213_5, CIOW_20261219_3) ----------------
+def _barras(data, key):
+    """Barras diarias [{date, o, h, l, c}] de una clave de la capa de datos (.US, cripto o BYMA)."""
+    sub = ("us", key[:-3]) if key.endswith(".US") else ("crypto", key) if _es_cripto(data, key) else ("ar", key)
+    out = []
+    try:
+        with open(os.path.join(data, "hist", sub[0], sub[1] + ".csv")) as f:
+            for r in csv.DictReader(f):
+                try:
+                    c = float(r["c"])
+                except (TypeError, ValueError, KeyError):
+                    continue
+                v = lambda k: float(r[k]) if r.get(k) not in (None, "") else c
+                out.append({"date": r["date"], "o": v("o"), "h": max(v("h"), v("o"), c), "l": min(v("l"), v("o"), c), "c": c})
+    except FileNotFoundError:
+        return []
+    return sorted(out, key=lambda x: x["date"])
+
+
+def _atr_sma(b):
+    """ATR de Wilder de 14 ruedas y media de 200, alineados con las barras."""
+    n, atr, sma = len(b), [None] * len(b), [None] * len(b)
+    tr = [b[0]["h"] - b[0]["l"]] + [max(b[i]["h"], b[i - 1]["c"]) - min(b[i]["l"], b[i - 1]["c"]) for i in range(1, n)] if n else []
+    run = 0.0
+    for i in range(n):
+        if i == 13:
+            atr[i] = sum(tr[:14]) / 14
+        elif i > 13:
+            atr[i] = (atr[i - 1] * 13 + tr[i]) / 14
+        run += b[i]["c"] - (b[i - 200]["c"] if i >= 200 else 0)
+        if i >= 199:
+            sma[i] = run / 200
+    return atr, sma
+
+
+def _dias(idea):
+    c = D(str(idea.get("decision_date") or idea.get("created_at"))[:10])
+    return (D(idea["horizon_until"]) - c).days if idea.get("horizon_until") else int(idea.get("horizon_days") or 30)
+
+
+def twins_core(p, idea, b, r_idea, n=200, mbd=None, anios=5):
+    """Gemelos: n entradas a mercado del mismo instrumento en fechas al azar de los 5 años previos al registro, del mismo lado de la SMA200,
+    con stop y targets a la misma distancia en ATR y el mismo horizonte, salida y costos. La semilla sale del id: siempre da lo mismo."""
+    import random
+    f0 = str(idea.get("decision_date") or idea.get("created_at"))[:10]
+    atr, sma = _atr_sma(b)
+    k0 = max((i for i, x in enumerate(b) if x["date"] < f0), default=None)
+    px = float((idea.get("entry") or {}).get("price") or idea.get("ref_px") or (b[k0]["c"] if k0 is not None else 0))
+    a0 = float(idea.get("atr") or 0) or (atr[k0] if k0 is not None else None)
+    if k0 is None or not a0 or idea.get("stop") is None:
+        return {"n": 0, "nota": "sin historia, ATR o stop"}
+    dias = _dias(idea)
+    desde = str(D(f0) - dt.timedelta(days=365 * anios))
+    tope = str(D(f0) - dt.timedelta(days=dias))  # el gemelo tiene que haber terminado antes del registro
+    lado = None if sma[k0] is None else b[k0]["c"] > sma[k0]
+    ok = [i for i in range(14, k0) if desde <= b[i]["date"] <= tope and atr[i] and (lado is None or (sma[i] is not None and (b[i]["c"] > sma[i]) == lado))]
+    if len(ok) < 60:
+        return {"n": 0, "nota": "historia insuficiente para gemelos (%d fechas)" % len(ok)}
+    dist = lambda x: (float(x) - px) / a0
+    ds, dT = dist(idea["stop"]), [dist(x) for x in idea.get("targets") or []]
+    rg, rs = random.Random(str(idea.get("id"))), []
+    for i in (rg.choice(ok) for _ in range(n)):
+        c, A = b[i]["c"], atr[i]
+        if c + ds * A <= 0:
+            continue
+        fin = str(D(b[i + 1]["date"]) + dt.timedelta(days=dias + 10))
+        path = []
+        for x in b[i + 1:]:
+            path.append(x)
+            if x["date"] > fin:
+                break
+        g = {**idea, "entry": {"type": "MKT", "valid_until": str(D(path[0]["date"]) + dt.timedelta(days=5))}, "decision_date": path[0]["date"] if idea.get("asset_class") != "crypto" else b[i]["date"],
+             "horizon_until": str(D(path[0]["date"]) + dt.timedelta(days=dias)), "stop": c + ds * A, "targets": [c + z * A for z in dT], "atr": A, "qty": 1, "lot": 1e-9}
+        r = replay_core(p, g, path, None, (mbd or {}).get(path[0]["date"]) or (1.0 if idea.get("ccy") == "ARS" else None), mbd)
+        if r.get("r_multiple") is not None:
+            rs.append(r["r_multiple"])
+    if len(rs) < 30:
+        return {"n": len(rs), "nota": "pocos gemelos válidos"}
+    out = {"n": len(rs), "r_medio": rnd(sum(rs) / len(rs), 3), "desde": desde, "hasta": tope, "lado_sma200": None if lado is None else "arriba" if lado else "abajo"}
+    if r_idea is not None:
+        out.update(percentil=rnd((sum(1 for x in rs if x < r_idea) + 0.5 * sum(1 for x in rs if x == r_idea)) / len(rs) * 100, 1), exceso_r=rnd(r_idea - sum(rs) / len(rs), 3))
+    return out
+
+
+def toco_t1(idea, path, entrada):
+    """1 si tocó T1 antes que el stop inicial dentro del horizonte (mismo día: cuenta el stop), 0 si no, None si todavía no se sabe."""
+    s, stop, t1 = sgn(idea.get("direction", "long")), float(idea["stop"]), float(idea["targets"][0])
+    fin = D(idea.get("horizon_until") or D(entrada) + dt.timedelta(days=int(idea.get("horizon_days") or 30)))
+    for x in path:
+        if x["date"] < entrada:
+            continue
+        if (s > 0 and x["l"] <= stop) or (s < 0 and x["h"] >= stop):
+            return 0
+        if (s > 0 and x["h"] >= t1) or (s < 0 and x["l"] <= t1):
+            return 1
+        if D(x["date"]) >= fin:
+            return 0
+    return None
+
+
+def score_idea(p, idea, data, asof, n=200, cache=None, mbd=None):
+    key = idea.get("proxy") or idea["instrument"]
+    cache = cache if cache is not None else {}
+    if key not in cache:
+        k = float(idea.get("proxy_ratio") or 1) if idea.get("proxy") else 1.0
+        cache[key] = [{**x, **{z: x[z] * k for z in "ohlc"}} for x in _barras(data, key)]
+    b = [x for x in cache[key] if x["date"] <= asof]
+    f0 = str(idea.get("decision_date") or idea.get("created_at"))[:10]
+    res = {"idea_id": idea.get("id"), "head": idea.get("head"), "strategy_tag": idea.get("strategy_tag"), "clase": "hipotesis" if idea.get("status") == "hypothesis" else "idea",
+           "status_idea": idea.get("status"), "sleeve": idea.get("sleeve"), "origen": idea.get("origen"), "stop_basis": idea.get("stop_basis"), "prob_t1": idea.get("prob_t1"), "asof": asof, "engine_version": ENGINE_VERSION}
+    path = [x for x in b if x["date"] >= f0]
+    if len(b) < 30 or not path:
+        return {**res, "estado": "sin_datos" if len(b) < 30 else "pendiente"}
+    idea = {**idea, "qty": 1, "lot": 1e-9, "asset_class": idea.get("asset_class") or "cfd", "venue": idea.get("venue") or "Exness", "margin_class": idea.get("margin_class") or "stock"}
+    mep = (mbd or {}).get(path[-1]["date"]) or (max((mbd or {}).items())[1] if mbd else None)
+    corre = lambda pol=None, sb=None: replay_core(p, idea, path, pol, mep, mbd, sb)
+    r = corre()
+    if r["status"] == "not_filled":
+        vu = str((idea.get("entry") or {}).get("valid_until") or D(f0) + dt.timedelta(days=5))[:10]
+        return {**res, "estado": "sin_llenar" if path[-1]["date"] >= vu else "pendiente"}
+    if r["status"] != "closed":
+        return {**res, "estado": "pendiente", "r_a_la_fecha": r.get("r_multiple")}
+    rc = corre(None, "cierre")
+    out = {**res, "estado": "cerrada", "r": r["r_multiple"], "motivo": r.get("reason"), "salida": r.get("exit_date"), "politica": r["policy"],
+           "r_stop_cierre": rc.get("r_multiple") if rc["status"] == "closed" else None, "path_source": "hist " + key,
+           "otras_politicas": {pol: (lambda q: q.get("r_multiple") if q["status"] == "closed" else None)(corre(pol)) for pol in ("t1_be", "target_full", "trailing_atr", "time") if pol != r["policy"]}}
+    t1 = toco_t1(idea, path, f0)
+    out["toco_t1"] = t1
+    if t1 is not None and idea.get("prob_t1") is not None:
+        out["brier"] = rnd((float(idea["prob_t1"]) - t1) ** 2, 4)
+        px = float((idea.get("entry") or {}).get("price") or idea.get("ref_px") or 0)
+        if px:
+            q = abs(px - float(idea["stop"])) / (abs(px - float(idea["stop"])) + abs(float(idea["targets"][0]) - px))
+            out["brier_neutral"] = rnd((q - t1) ** 2, 4)  # la vara: la probabilidad que sale sólo de la distancia a los niveles
+    out["gemelos"] = twins_core(p, idea, b, r["r_multiple"], n, mbd)
+    return out
+
+
+def resumen_scores(rows):
+    """Tabla por grupo: n, R medio, acierto, percentil contra gemelos, Brier y la ventaja mínima que esa muestra puede detectar."""
+    out = {}
+    for x in rows:
+        if x["estado"] != "cerrada":
+            continue
+        for g in ("todas", "clase:" + x["clase"], "head:" + str(x["head"]), "sleeve:" + str(x["sleeve"] or "sin capital"), "tag:" + str(x["strategy_tag"])):
+            out.setdefault(g, []).append(x)
+    res = {}
+    for g, xs in out.items():
+        r = [x["r"] for x in xs if x["r"] is not None]
+        m = sum(r) / len(r) if r else None
+        sd = math.sqrt(sum((v - m) ** 2 for v in r) / (len(r) - 1)) if len(r) > 1 else None
+        med = lambda ks: (lambda v: rnd(sum(v) / len(v), 3) if v else None)([y for y in ks if y is not None])
+        br, bn = med([x.get("brier") for x in xs]), med([x.get("brier_neutral") for x in xs])
+        res[g] = {"n": len(xs), "r_medio": rnd(m, 3) if m is not None else None, "aciertos_pct": rnd(sum(1 for v in r if v > 0) / len(r) * 100, 1) if r else None,
+                  "peor_r": min(r) if r else None, "r_stop_cierre": med([x.get("r_stop_cierre") for x in xs]), "exceso_r_vs_gemelos": med([(x.get("gemelos") or {}).get("exceso_r") for x in xs]),
+                  "percentil_gemelos": med([(x.get("gemelos") or {}).get("percentil") for x in xs]), "brier": br, "brier_neutral": bn,
+                  "brier_skill": rnd(1 - br / bn, 3) if br is not None and bn else None, "ventaja_minima_detectable_r": rnd(2.49 * (sd or 1.5) / math.sqrt(len(r)), 2) if r else None}
+    return res
+
+
+def _mep_hist(data):
+    return dict(_csv_series(os.path.join(data, "hist/mep.csv"), "mep"))
+
+
+def cmd_twins(a):
+    p, idea, asof = Params(jload(a.params)), jload(a.idea), str(a.asof or dt.date.today())
+    jdump({"engine_version": ENGINE_VERSION, **score_idea(p, idea, a.data, asof, int(a.n or 200), None, _mep_hist(a.data))}, a.out)
+
+
+def cmd_score(a):
+    """Puntúa una lista de ideas e hipótesis con la historia de la capa de datos. Las que no terminaron salen como pendiente."""
+    p, asof, cache, mbd = Params(jload(a.params)), str(a.asof or dt.date.today()), {}, _mep_hist(a.data)
+    rows = []
+    for idea in jload(a.ideas, []) or []:
+        try:
+            rows.append(score_idea(p, idea, a.data, asof, int(a.n or 200), cache, mbd))
+        except Exception as e:  # noqa: BLE001  una idea mal formada no frena al resto
+            rows.append({"idea_id": idea.get("id"), "head": idea.get("head"), "clase": "?", "estado": "error", "error": repr(e)[:200]})
+    jdump({"engine_version": ENGINE_VERSION, "asof": asof, "conteo": {e: sum(1 for x in rows if x["estado"] == e) for e in sorted({x["estado"] for x in rows})}, "resumen": resumen_scores(rows), "scores": rows}, a.out)
 
 
 def main():
@@ -2000,7 +2395,9 @@ def main():
     add("trend", cmd_trend, "hist", "params", "freq", "out")
     add("carry", cmd_carry, "inputs", "params", "out")
     add("shadow", cmd_shadow, "book", "prices", "targets", "params", "asof", "name", "out")
-    add("replay", cmd_replay, "idea", "path", "params", "policy", "mep", "out")
+    add("replay", cmd_replay, "idea", "path", "params", "policy", "mep", "stop_basis", "out")
+    add("twins", cmd_twins, "idea", "data", "params", "asof", "n", "out")
+    add("score", cmd_score, "ideas", "data", "params", "asof", "n", "out")
     add("regime", cmd_regime, "data", "params", "asof", "history", "out")
     add("risk", cmd_risk, "state", "data", "params", "asof", "proforma", "out")
     a = ap.parse_args()
