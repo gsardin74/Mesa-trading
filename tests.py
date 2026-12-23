@@ -851,6 +851,19 @@ cin = {"ticker": "T31Y7", "tem_monthly": 0.0218, "exp_deval_ref": 0.016, "exp_de
        "cer_ticker": "TZXY7", "cer_real_monthly": 0.005, "cer_rt_cost_pct": 2.7, "cer_months_to_maturity": 5.3, "prev_choice": "fija", "rp_change_4w_bp": 0}
 c4, c5_ = run("carry", "--inputs", w("c4.json", dict(cin, rule_version="carry_v4")), "--params", P), run("carry", "--inputs", w("c5.json", dict(cin, rule_version="carry_v5", cer_real_source="mediana_3r")), "--params", P)
 assert c5_["rule_version"] == "carry_v5" and c4["rule_version"] == "carry_v4" and {k: v for k, v in c4.items() if k not in ("rule_version", "rule", "cer_real_source")} == {k: v for k, v in c5_.items() if k not in ("rule_version", "rule", "cer_real_source")}
+# pilares con dos condiciones unidas (EQ_20261223_1)
+def pil(txt):
+    return [x for x in run("validate", "--idea", w("pil.json", dict(hip, thesis_pillars=[{"id": "P3", "pilar": "x", "refuta_si": txt}])), "--params", P)["warnings"] if "refuta_si" in x]
+assert pil("FCF TTM < 51 mil M con ventas a/a < 15%") and pil("margen bruto < 60% y capex > 40 mil M")
+assert not pil("FCF TTM < 51 mil M") and not pil("margen < 60% o capex > 40 mil M") and not pil("pierde el liderazgo en consumo y servicios")
+# referencia determinística de carry_v5 (AR_20261221_1, AR_20261223_1)
+import importlib.util as _il
+_s = _il.spec_from_file_location("ar_curves", os.path.join(os.path.dirname(os.path.abspath(__file__)), "pipeline", "ar_curves.py")); _m = _il.module_from_spec(_s); _s.loader.exec_module(_m)
+_f = [dict(ticker=t_, maturity="2027-01-01", days=int(m_ * _m.MES), meses_365_12=m_, v=v_, punta_pct=a_, redemption_status=st_, tem_medio_365_12=0.02, tem_365_12=0.02)
+      for t_, m_, v_, a_, st_ in (("A", 4.4, 5e8, 0.1, "verificado"), ("B", 4.6, 5e9, 3.0, "verificado"), ("C", 4.55, 5e9, 0.1, "derivado"), ("D", 5.2, 5e9, 0.2, "verificado"), ("E", 3.0, 9e9, 0.2, "verificado"))]
+_c = [dict(ticker=t_, maturity="2027-01-01", days=d_, meses_365_12=d_ / _m.MES, v=v_, punta_pct=0.3, tem_real_medio_365_12=0.005, tem_real_365_12=0.005) for t_, d_, v_ in (("X", 158, 1e7), ("Y", 140, 5e9), ("Z", 260, 5e9))]
+_r = _m.ref_carry(_f, _c)
+assert _r["fija"]["ticker"] == "D" and _r["cer"]["ticker"] == "Y" and set(_r["fuera"]) == {"A", "B", "C", "X"} and _m.ref_carry([], _c)["fija"] is None and _m.punta({"px_bid": 101, "px_ask": 99}) == (None, None)
 print("AC ok: exploración %.2f%% del NAV por idea; hipótesis validadas sin capital; toque %.2fR contra cierre %.2fR; %d gemelos (percentil %.0f); SPY con dividendo %.3f%% contra %.3f%%"
       % (z["risk_pct"], e1["AB-Z"]["r"], e1["AB-Z"]["r_stop_cierre"], g1["n"], g1["percentil"], b3["nav"]["bench"]["spy_tr_cum_pct"], b3["nav"]["bench"]["spy_cum_pct"]))
 print("TODOS LOS TESTS OK (incl. AC)")

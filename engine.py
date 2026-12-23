@@ -46,16 +46,17 @@ hipótesis sin capital (status hypothesis, EXT_20261213_5); toda idea declara pr
 al azar, CLAUDE_20261223_2) y score (puntúa ideas e hipótesis en lote); freno a rupturas alcistas de EE.UU. con volatilidad alta
 (CLAUDE_20261223_1); financiación supuesta y ruteo de CFDs de acciones (EQ_20261216_2); SPY y 60/40 con dividendos (CIOW_20261219_2);
 carry_v5 (AR_20261216_2).
+Cambios 2.0.1 (2026-12-23): validate avisa cuando la condición de ruptura de un pilar une dos condiciones con "y" (EQ_20261223_1).
 
 Convenciones:
   qty en unidades del instrumento; valor = qty * px * multiplier (bonos y letras cotizan por 100 VN -> multiplier 0.01;
   opciones BYMA -> 100). ccy "ARS" se convierte a USD con el MEP; "USD" sin conversión.
   asset_class: stock_ar, cedear, bond, on, letra, option, cfd, fx_cfd, crypto. cfd/fx_cfd son derivados (sólo P&L en cash).
 """
-import argparse, csv, json, math, os, copy
+import argparse, csv, json, math, os, copy, re
 import datetime as dt
 
-ENGINE_VERSION = "2.0"
+ENGINE_VERSION = "2.0.1"
 DERIV = {"cfd", "fx_cfd"}
 EPS = 1e-9
 AR_CLASSES = {"stock_ar", "bond", "on", "letra"}  # riesgo Argentina por instrumento (charter sección 5), no por venue
@@ -1065,6 +1066,11 @@ def chequeos_20(p, idea, E, W, C):
         (E if exige else W).append("falta stop_basis: 'toque' o 'cierre' (cómo se invalida la tesis; el libro ejecuta por toque)")
     elif sb == "toque" and "cierre" in str(g("invalidation") or "").lower():
         W.append("la invalidación habla de un cierre y stop_basis dice 'toque': revisar cuál es")
+    for pl in g("thesis_pillars") or []:
+        ref = str(pl.get("refuta_si") or "") if isinstance(pl, dict) else ""
+        cond = r"(?:[<>≤≥=]|\b(?:menor|mayor|menos|más|debajo|encima|cae|baja|sube|supera|negativ[oa])\b)[^;]*"
+        if re.search(cond + r"\b(?:y|con|and)\b\s[^;]*" + cond, ref, re.I) and not re.search(r"\bo\b", ref, re.I):
+            W.append("pilar %s: refuta_si une dos condiciones; con una sola que no se cumpla el pilar no se rompe nunca. Dejá una condición, unilas con 'o' o hacé dos pilares (charter sección 6)" % pl.get("id", "?"))
     tec = g("technical") if isinstance(g("technical"), dict) else {}
     ent = g("entry") or {}
     ruptura = g("strategy_tag") == "us_technical_breakout" and "retroceso" not in str(tec.get("setup") or g("setup") or "").lower()

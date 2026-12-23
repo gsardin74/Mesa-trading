@@ -9,6 +9,11 @@ Con el maestro pipeline/ar_instruments.json, las cotizaciones de data912 y el CE
 Cada tasa mensual sale de dos maneras: con meses de 30 días (tem, la cotización de mercado de las Lecaps) y en doceavos de año
 (sufijo _365_12: (1 + TEA)^(1/12) − 1, meses de 365/12 días), la única convención de los insumos del carry (charter sección 14).
 
+Además del último precio, cada letra y cada Boncer lleva la tasa al punto medio entre compra y venta (_medio) y el ancho de la punta
+(punta_pct); punta_ancha marca las que pasan de 1%. La tasa publicada no cambia (AR_20261221_1). ref_carry elige con una regla fija la letra
+y el Boncer de referencia de carry_v5 (AR_20261223_1): la letra con pago final verificado, volumen de al menos ARS 1.000 M y punta de hasta
+1%, con el plazo más cercano a 4,5 meses; y el Boncer que cumple lo mismo con el vencimiento más cercano al de la letra (hasta 45 días).
+
 Convenciones: liquidación T+1 hábil, ACT/365, precio de cotización como precio total (el cupón corrido de los
 soberanos es chico). Todo resultado lleva el precio usado y su fuente.
 """
@@ -17,6 +22,7 @@ import json
 import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+REF_MESES, REF_VOL_MIN, REF_PUNTA_MAX, REF_CER_DIAS = 4.5, 1e9, 1.0, 45  # referencia de carry_v5, fijada el 2026-12-23 antes de su primera señal
 MES = 365 / 12  # doceavo de año: convención de los insumos del carry (AR_20261209_1, aprobada por Gastón el 15-dic-2026)
 
 
@@ -65,6 +71,34 @@ def irr(flows, price, settle):
     return y, mac / (1 + y), sum(t * c for t, c in ts) / tot if tot else None
 
 
+def punta(r):
+    """(punto medio, ancho en % del medio) o (None, None) si falta una punta o están cruzadas."""
+    b, a = float(r.get("px_bid") or 0), float(r.get("px_ask") or 0)
+    if b <= 0 or a <= 0 or a < b:
+        return None, None
+    m = (a + b) / 2
+    return m, round((a - b) / m * 100, 3)
+
+
+def ref_carry(fijas, cers):
+    """Letra y Boncer de referencia de carry_v5 con criterio fijo. Devuelve también por qué quedó afuera cada especie."""
+    fuera = {}
+
+    def apta(x):
+        mot = [m for m, malo in (("volumen menor a ARS 1.000 M", (x.get("v") or 0) < REF_VOL_MIN), ("sin las dos puntas", x.get("punta_pct") is None),
+                                 ("punta de más de 1%", (x.get("punta_pct") or 0) > REF_PUNTA_MAX),
+                                 ("pago final sin verificar", x.get("redemption_status", "verificado") != "verificado")) if malo]
+        if mot:
+            fuera[x["ticker"]] = "; ".join(mot)
+        return not mot
+
+    f = min((x for x in fijas if apta(x)), key=lambda x: (abs(x["meses_365_12"] - REF_MESES), -(x.get("v") or 0)), default=None)
+    c = min((x for x in cers if apta(x) and f and abs(x["days"] - f["days"]) <= REF_CER_DIAS), key=lambda x: (abs(x["days"] - f["days"]), -(x.get("v") or 0)), default=None)
+    return {"rule_version": "carry_v5", "cer_real_source": "punto_medio", "criterio": "plazo más cercano a 4,5 meses; ARS 1.000 M o más; punta de hasta 1%; pago final verificado",
+            "fija": f and {k: f[k] for k in ("ticker", "maturity", "tem_medio_365_12", "tem_365_12", "meses_365_12", "punta_pct", "v")},
+            "cer": c and {k: c[k] for k in ("ticker", "maturity", "tem_real_medio_365_12", "tem_real_365_12", "meses_365_12", "punta_pct", "v")}, "fuera": fuera}
+
+
 def build(quotes, cer_rows, today, holidays=()):
     master = json.load(open(os.path.join(HERE, "ar_instruments.json")))
     q = {}
@@ -106,10 +140,13 @@ def build(quotes, cer_rows, today, holidays=()):
         if not p or days <= 0:
             continue
         g = float(i["redemption"]) / p
+        pm, anc = punta(r)
         out["pesos_fixed"].append({"ticker": t, "kind": i.get("kind"), "maturity": i["maturity"], "days": days, "px": p, "v": r.get("v"),
                                    "redemption": i["redemption"], "tem": round(g ** (30 / days) - 1, 6),
                                    "tem_365_12": round(g ** (MES / days) - 1, 6), "meses_365_12": round(days / MES, 3), "tea": round(g ** (365 / days) - 1, 5),
-                                   "tna": round((g - 1) * 365 / days, 5), "redemption_status": i.get("status", "verificado")})
+                                   "tna": round((g - 1) * 365 / days, 5), "redemption_status": i.get("status", "verificado"),
+                                   "px_medio": pm, "punta_pct": anc, "punta_ancha": anc is None or anc > REF_PUNTA_MAX,
+                                   "tem_medio_365_12": round((float(i["redemption"]) / pm) ** (MES / days) - 1, 6) if pm else None})
     # pesos: CER cero cupón
     cer = {r["date"]: float(r["v"]) for r in cer_rows or [] if r.get("v") not in (None, "")}
     ref_date = prev_business(settle, 10, holidays).isoformat()
@@ -132,9 +169,12 @@ def build(quotes, cer_rows, today, holidays=()):
             continue  # a menos de 30 días el rezago del CER distorsiona la tasa real
         tech = 100 * cer_ref / float(i["cer_base"])
         rr = (tech / p) ** (365 / days) - 1
+        pm, anc = punta(r)
         out["pesos_cer"].append({"ticker": t, "maturity": i["maturity"], "days": days, "px": p, "v": r.get("v"), "valor_tecnico": round(tech, 4),
                                  "tir_real": round(rr, 5), "tem_real": round((1 + rr) ** (30 / 365) - 1, 6),
-                                 "tem_real_365_12": round((1 + rr) ** (1 / 12) - 1, 6), "meses_365_12": round(days / MES, 3)})
+                                 "tem_real_365_12": round((1 + rr) ** (1 / 12) - 1, 6), "meses_365_12": round(days / MES, 3),
+                                 "px_medio": pm, "punta_pct": anc, "punta_ancha": anc is None or anc > REF_PUNTA_MAX,
+                                 "tem_real_medio_365_12": round((tech / pm) ** (MES / days) - 1, 6) if pm else None})
     out["cer_ref"] = {"date": ref_date, "value": cer_ref}
     # breakevens fija / CER (vencimiento más cercano, hasta 45 días)
     for c in out["pesos_cer"]:
@@ -145,6 +185,7 @@ def build(quotes, cer_rows, today, holidays=()):
         out["breakevens"].append({"cer": c["ticker"], "fija": f["ticker"], "maturity_cer": c["maturity"], "maturity_fija": f["maturity"],
                                   "infl_breakeven_mensual": round((1 + f["tem"]) / (1 + c["tem_real"]) - 1, 6),
                                   "infl_breakeven_mensual_365_12": round((1 + f["tem_365_12"]) / (1 + c["tem_real_365_12"]) - 1, 6)})
+    out["ref_carry"] = ref_carry(out["pesos_fixed"], out["pesos_cer"])
     for k in ("hard_dollar", "pesos_fixed", "pesos_cer"):
         out[k].sort(key=lambda x: x["maturity"])
     return out
