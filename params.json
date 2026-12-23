@@ -1,5 +1,5 @@
 {
- "version": "1.3",
+ "version": "1.4",
  "initial_capital": 10000,
  "inception": "2026-12-07",
  "commission": {
@@ -451,7 +451,8 @@
   "through": "2026-12-14",
   "cash_interest_usd": 5.5703,
   "b6040_ex_interest": 0.974655,
-  "nota": "Semillas para estados anteriores al motor 1.6 (BO_20261208_2): interés del cash acreditado del 7 al 14-dic (cash × 3% × días / 365 sobre los saldos de nav/*) y 60/40 sin interés desde el cierre del 4-dic (SPY de nav/*). Sólo se usan si el estado no trae interest_cum_usd o bench.b6040x."
+  "nota": "Semillas para estados anteriores al motor 1.6 (BO_20261208_2): interés del cash acreditado del 7 al 14-dic (cash × 3% × días / 365 sobre los saldos de nav/*) y 60/40 sin interés desde el cierre del 4-dic (SPY de nav/*). Sólo se usan si el estado no trae interest_cum_usd o bench.b6040x.",
+  "bench_base_date": "2026-12-04"
  },
  "bench_first_open": {
   "date": "2026-12-07",
@@ -578,5 +579,18 @@
     "supuesto": "QQQ, acciones y CEDEARs por beta (+ canje −3 en especie D); Argentina −45"
    }
   ]
- }
+ },
+ "exploration": {
+  "risk_per_idea": 0.0025,
+  "max_open_risk": 0.03,
+  "max_notional": 0.4,
+  "max_positions": 12,
+  "max_weight": 0.08,
+  "min_rr": 1.0,
+  "cost_hurdle_mult": 2,
+  "max_horizon_days": 60,
+  "fuente": "Modo exploración, pedido de Gastón del 23-dic-2026: más ideas y movimientos en paper con pérdida acotada (12 posiciones x 0,25% = 3% del NAV si todas tocan el stop)"
+ },
+ "breakout_vol_pctl_max": 0.8,
+ "cfd_stock_max_days": 75
 }

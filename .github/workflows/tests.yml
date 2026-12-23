@@ -13,4 +13,4 @@ jobs:
       - uses: actions/checkout@v4
       - run: python3 tests.py
       - run: python3 tests_datos.py
-      - run: python3 -m py_compile pipeline/fetch.py pipeline/strategies.py
+      - run: python3 -m py_compile pipeline/fetch.py pipeline/strategies.py pipeline/ampliado.py pipeline/candidatas.py

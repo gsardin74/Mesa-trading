@@ -66,6 +66,119 @@
   "BABA",
   "VIST"
  ],
+ "us_ampliado": [
+  "INTC",
+  "CSCO",
+  "IBM",
+  "QCOM",
+  "TXN",
+  "MU",
+  "AMAT",
+  "ADI",
+  "LRCX",
+  "KLAC",
+  "MRVL",
+  "ARM",
+  "NOW",
+  "INTU",
+  "PANW",
+  "SHOP",
+  "DELL",
+  "SNPS",
+  "ANET",
+  "TSM",
+  "ASML",
+  "DIS",
+  "T",
+  "VZ",
+  "CMCSA",
+  "TMUS",
+  "SPOT",
+  "NKE",
+  "SBUX",
+  "MCD",
+  "HD",
+  "LOW",
+  "TGT",
+  "BKNG",
+  "ABNB",
+  "F",
+  "GM",
+  "PG",
+  "PM",
+  "MDLZ",
+  "CL",
+  "JNJ",
+  "PFE",
+  "MRK",
+  "ABBV",
+  "ABT",
+  "TMO",
+  "AMGN",
+  "GILD",
+  "BMY",
+  "CVS",
+  "MDT",
+  "ISRG",
+  "VRTX",
+  "REGN",
+  "BAC",
+  "WFC",
+  "GS",
+  "MS",
+  "C",
+  "AXP",
+  "MA",
+  "BLK",
+  "SCHW",
+  "PYPL",
+  "COIN",
+  "HOOD",
+  "SPGI",
+  "CAT",
+  "DE",
+  "BA",
+  "GE",
+  "HON",
+  "LMT",
+  "RTX",
+  "UPS",
+  "UNP",
+  "MMM",
+  "ETN",
+  "COP",
+  "SLB",
+  "OXY",
+  "HAL",
+  "MPC",
+  "FCX",
+  "NEM",
+  "LIN",
+  "NEE",
+  "CEG",
+  "VST",
+  "MSTR",
+  "RIVN",
+  "VALE",
+  "PBR",
+  "NU",
+  "ITUB",
+  "JD",
+  "PDD",
+  "NIO"
+ ],
+ "crypto_ampliado": [
+  "BNB",
+  "XRP",
+  "DOGE",
+  "ADA",
+  "LINK",
+  "LTC",
+  "AVAX",
+  "DOT",
+  "TRX",
+  "NEAR"
+ ],
  "us_adrs_ar": [
   "GGAL",
   "YPF",
@@ -197,11 +310,36 @@
   "_doc": "Splits de BYMA que data912 no ajusta. [fecha del primer precio post-split, ratio]. El ajuste es idempotente: sólo se aplica si el salto sigue en la serie. Agregar acá lo que manifest.suspect_splits marque, verificado con BYMA o el emisor.",
   "_spdr_2025": "State Street dividió 2:1 XLE, XLK, XLU, XLB y XLY, vigente desde el 2025-12-05 (Business Wire, 20-nov-2025; BO_20261216_1). Los CEDEARs conservan el ratio: el precio en pesos cae a la mitad.",
   "splits": {
-   "XLE": [["2025-12-05", 2]],
-   "XLK": [["2025-12-05", 2]],
-   "XLU": [["2025-12-05", 2]],
-   "XLB": [["2025-12-05", 2]],
-   "XLY": [["2025-12-05", 2]],
+   "XLE": [
+    [
+     "2025-12-05",
+     2
+    ]
+   ],
+   "XLK": [
+    [
+     "2025-12-05",
+     2
+    ]
+   ],
+   "XLU": [
+    [
+     "2025-12-05",
+     2
+    ]
+   ],
+   "XLB": [
+    [
+     "2025-12-05",
+     2
+    ]
+   ],
+   "XLY": [
+    [
+     "2025-12-05",
+     2
+    ]
+   ],
    "YPFD": [
     [
      "2026-08-03",
@@ -233,5 +371,15 @@
     ]
    ]
   }
+ },
+ "dividendos_verificados": {
+  "_doc": "State Street, tabla de distribuciones (reviews/2026-12-19)",
+  "SPY": [
+   {
+    "ex": "2026-12-18",
+    "monto": 2.336525,
+    "src": "State Street"
+   }
+  ]
  }
 }

@@ -600,7 +600,7 @@ def stepZ(st, items, asof, **kw):
 spyZ = {"SPY.US": {"ccy": "USD", "source": "t", "closes": [{"date": "2026-12-17", "c": 719.14}, {"date": "2026-12-18", "c": 727.37}]}}
 # Z1. rangos de sleeves: CP-1 con las reglas en cash, los del régimen si alguna tiene posición, y check con los mismos rangos (BO_20261215_1)
 z1 = stepZ(seed, spyZ, "2026-12-18", rules=RU(True))["state"]
-assert {k: v["range"] for k, v in z1["sleeves"].items()} == {"core": [0, 50], "tactical": [0, 35], "opportunistic": [0, 30], "cash": [10, 100]}, z1["sleeves"]
+assert {k: v["range"] for k, v in z1["sleeves"].items() if k != "exploration"} == {"core": [0, 50], "tactical": [0, 35], "opportunistic": [0, 30], "cash": [10, 100]}, z1["sleeves"]
 ck = {r["name"]: r["status"] for r in run("check", "--state", w("sZc.json", z1), "--params", P)["limits"] if r["name"].startswith("sleeve:")}
 assert set(ck.values()) == {"ok"}, ck
 z1b = stepZ(seed, spyZ, "2026-12-18", rules=RU(False))["state"]
@@ -750,4 +750,107 @@ c45, c120 = cA(45), cA(120)
 assert alt(c45, "cfd") < alt(c45, "cedear") < alt(c120, "cfd") and c120["rt_cost_pct"] == round((0.0006 + 0.077 * 120 / 365) * 100, 3), (c45["rt_cost_pct"], c120["rt_cost_pct"])
 print("AB ok: sin breach de sector por el núcleo; regime marca dólar 10 d y crédito 4 d; MKT con barra provisoria %.2f USD estimado; NAV del lunes al viernes; SPY revisado a 727,39; CFD LLY 45 d %.3f%% y 120 d %.3f%%"
       % (alAB[0]["nocional_estimado_usd"], c45["rt_cost_pct"], c120["rt_cost_pct"]))
-print("TODOS LOS TESTS OK (incl. AB)")
+
+# AC. motor 2.0: exploración, hipótesis, prob_t1, stop_basis, rupturas con volatilidad alta, gemelos, score y arreglos técnicos
+import csv as _csv, datetime as _dt, random as _rnd
+PJ = json.load(open(P))
+XP = PJ["exploration"]
+exp = full({"id": "AB-1", "sleeve": "exploration", "strategy_tag": "us_mean_reversion", "instrument": "KO.US", "asset_class": "cfd", "margin_class": "stock", "direction": "long", "ccy": "USD",
+            "entry": {"type": "MKT", "price": 100.0}, "stop": 95.0, "targets": [105.0], "atr": 2.5, "horizon_days": 10, "lot": 0.01, "issuer": "KO", "sector": "Consumo", "adv_usd": 1e9},
+           venue="Exness", charter_version="1.13", prob_t1=0.5, stop_basis="toque")
+val = lambda i, **k: run("validate", "--idea", w("ab.json", dict(i, **k)), "--params", P)
+siz = lambda s, i, r="RISK-OFF", **k: run("size", "--state", w("abs.json", s), "--idea", w("abi.json", dict(i, **k)), "--params", P, "--regime", r)
+stX = {"nav_usd": 10000, "cash_usd": 4200, "regime": "RISK-OFF", "positions": [], "pending_orders": [], "exposures_pct": {"by_sleeve": {"systematic": 50}}, "gross_pct": 50, "mep": 1600}
+assert val(exp)["ok"], val(exp)
+assert not val(exp, prob_t1=None)["ok"] and not val(exp, stop_basis=None)["ok"] and not val(exp, prob_t1=1.4)["ok"]
+assert val(exp, prob_t1=None, stop_basis=None, charter_version="1.12")["ok"], "las ideas anteriores al charter 1.13 no quedan bloqueadas"
+assert not val(exp, sleeve="tactical")["ok"], "rr 1,0 sólo vale en exploración"
+assert not val(exp, horizon_days=90)["ok"] and not val(exp, targets=[100.5], stop=99.5)["ok"]
+z = siz(stX, exp)
+assert z["ok"] and z["binding_constraint"] == "riesgo_objetivo" and 0.2 < z["risk_pct"] <= 0.2501, z
+llena = dict(stX, positions=[{"sleeve": "exploration", "instrument": "T%d" % i, "issuer": "T%d" % i, "risk_to_stop_usd": 5} for i in range(XP["max_positions"])])
+assert not siz(llena, exp)["ok"], "cupo de posiciones"
+tope = siz(dict(stX, positions=[{"sleeve": "exploration", "instrument": "T", "issuer": "T", "risk_to_stop_usd": 290}]), exp)
+assert tope["binding_constraint"] == "riesgo_exploracion" and tope["risk_usd"] <= 10.01, tope
+assert not siz(dict(stX, positions=[{"sleeve": "exploration", "instrument": "KO.US", "issuer": "KO", "risk_to_stop_usd": 5}]), exp)["ok"], "un caso por emisor"
+assert not siz(dict(stX, breakers_active=["dd12_sin_nuevas_oportunisticas"]), exp)["ok"] and not siz(stX, exp, "CRISIS")["ok"]
+rup = dict(exp, strategy_tag="us_technical_breakout", stop=94.0, targets=[109.0])
+assert not val(rup)["ok"] and val(rup, technical={"atr_pctl_1y": 0.5})["ok"] and not val(rup, technical={"atr_pctl_1y": 0.93})["ok"]
+assert val(rup, technical={"atr_pctl_1y": 0.93, "setup": "retroceso a EMA50"})["ok"], "un retroceso no es una ruptura"
+hip = {"id": "AB-H", "status": "hypothesis", "head": "MAC", "instrument": "TLT.US", "direction": "long", "strategy_tag": "rates_duration", "entry": {"type": "MKT", "price": 100.0}, "stop": 97.0,
+       "targets": [104.0], "atr": 1.0, "horizon_days": 30, "prob_t1": 0.45, "stop_basis": "cierre", "motivo": "sin vehículo", "charter_version": "1.13", "data_refs": [1]}
+assert val(hip)["ok"] and not val(hip, targets=[96.0])["ok"] and not val(hip, prob_t1=None)["ok"], val(hip)
+hz = siz(stX, dict(exp, status="hypothesis", motivo="x"))
+assert not hz["ok"] and any(c["name"] == "no_es_hipotesis" and not c["ok"] for c in hz["checks"])
+stk = dict(exp, sleeve="tactical", targets=[112.0], horizon_days=120, strategy_tag="us_earnings_momentum")
+assert not val(stk)["ok"] and val(stk, ruteo_justificacion="sin CEDEAR")["ok"], val(stk)
+# datos sintéticos: paseo al azar de 1.500 ruedas y un tramo final conocido
+DD = os.path.join(W, "data")
+os.makedirs(os.path.join(DD, "hist/us"), exist_ok=True)
+rg, px_, dia, filas = _rnd.Random(5), 100.0, _dt.date(2021, 1, 4), []
+while len(filas) < 1500:
+    if dia.weekday() < 5:
+        o_ = px_ * (1 + rg.gauss(0, 0.004))
+        c_ = o_ * (1 + rg.gauss(0.0002, 0.012))
+        filas.append([str(dia), o_, max(o_, c_) * 1.004, min(o_, c_) * 0.996, c_, 1e6])
+        px_ = c_
+    dia += _dt.timedelta(days=1)
+base_ = filas[-1][4]
+f0 = str(dia)
+cola = [(0, 1, -1, 0), (0, 1, -6, -1), (-1, 6, -1, 5)]  # % contra la base: día 2 toca −6 y cierra −1; día 3 toca +6
+for k, (o_, h_, l_, c_) in enumerate(cola):
+    while dia.weekday() >= 5:
+        dia += _dt.timedelta(days=1)
+    filas.append([str(dia)] + [base_ * (1 + v / 100) for v in (o_, h_, l_, c_)] + [1e6])
+    dia += _dt.timedelta(days=1)
+with open(os.path.join(DD, "hist/us/ZZZ.csv"), "w", newline="") as fh:
+    _csv.writer(fh).writerows([["date", "o", "h", "l", "c", "v"]] + filas)
+caso = dict(exp, id="AB-Z", instrument="ZZZ.US", issuer="ZZZ", created_at=f0, entry={"type": "MKT", "price": base_}, stop=base_ * 0.95, targets=[base_ * 1.05], atr=base_ * 0.017, stop_basis="cierre")
+sc = lambda ids, **k: run("score", "--ideas", w("ab_l.json", ids), "--data", DD, "--params", P, "--asof", str(dia), "--n", "60")
+s1 = sc([caso, dict(caso, id="AB-ZH", status="hypothesis", motivo="x", prob_t1=0.3), dict(caso, id="AB-P", created_at="2099-01-01"), {"id": "rota"}])
+e1 = {x["idea_id"]: x for x in s1["scores"]}
+assert e1["AB-Z"]["estado"] == "cerrada" and e1["AB-Z"]["r"] < -0.9 and e1["AB-Z"]["r_stop_cierre"] > 0.9, e1["AB-Z"]
+assert e1["AB-Z"]["toco_t1"] == 0 and close(e1["AB-ZH"]["brier"], 0.09) and close(e1["AB-ZH"]["brier_neutral"], 0.25, 1e-3)
+assert e1["AB-P"]["estado"] == "pendiente" and e1["rota"]["estado"] == "error"
+g1 = e1["AB-Z"]["gemelos"]
+assert g1["n"] >= 50 and g1["percentil"] < 60 and g1 == {x["idea_id"]: x for x in sc([caso])["scores"]}["AB-Z"]["gemelos"], g1
+assert s1["resumen"]["todas"]["n"] == 2 and s1["resumen"]["todas"]["brier_skill"] is not None
+# libro: fecha del NAV sin cripto, sector sin núcleo, orden MKT con barra provisoria, benchmark con barra oficial y dividendos
+spy = lambda c18, prov=False: {"SPY.US": {"ccy": "USD", "source": "t", "closes": [{"date": "2026-12-04", "c": 728.08}, {"date": "2026-12-17", "c": 719.14}, dict({"date": "2026-12-18", "c": c18}, **({"provisional": True} if prov else {}))]},
+                               "BTC": {"ccy": "USD", "source": "t", "closes": [{"date": "2026-12-20", "c": 46000}]}}
+def stepB(state, items, asof, div=None):
+    return run("step", "--state", w("abst.json", state), "--prices", w("abpx.json", {"asof": asof, "mep": {"value": 1600}, "items": items, "dividends": div or {}}), "--params", P, "--asof", asof)
+b0 = stepB(copy.deepcopy(seed), {"SPY.US": {"ccy": "USD", "source": "t", "closes": [{"date": "2026-12-04", "c": 728.08}]}}, "2026-12-07")
+b1 = stepB(b0["state"], {"SPY.US": {"ccy": "USD", "source": "t", "closes": spy(1)["SPY.US"]["closes"][:2]}}, "2026-12-17")
+b2 = stepB(b1["state"], spy(727.37, True), "2026-12-18")
+b3 = stepB(b2["state"], spy(727.39), "2026-12-21", {"SPY.US": [{"ex": "2026-12-18", "monto": 2.336525}]})
+assert b3["nav"]["date"] == "2026-12-18" and b3["nav"]["bench"]["spy_close"] == 727.39, b3["nav"]
+dir_ = stepB(b1["state"], spy(727.39), "2026-12-18")
+assert close(b3["nav"]["bench"]["b6040_cum_pct"], dir_["nav"]["bench"]["b6040_cum_pct"], 1e-3)
+assert close(b3["nav"]["bench"]["spy_tr_cum_pct"], ((727.39 / 728.08) * (1 + 2.336525 / 727.39) - 1) * 100, 1e-2) and b3["nav"]["bench"]["spy_cum_pct"] < 0 < b3["nav"]["bench"]["spy_tr_cum_pct"], b3["nav"]["bench"]
+b4 = stepB(b3["state"], spy(727.39), "2026-12-21", {"SPY.US": [{"ex": "2026-12-18", "monto": 2.336525}]})
+assert b4["nav"]["bench"]["spy_tr_cum_pct"] == b3["nav"]["bench"]["spy_tr_cum_pct"], "el dividendo se suma una sola vez"
+prov = {"SPYD": {"ccy": "USD", "source": "t", "closes": [{"date": "2026-12-21", "c": 13.4}, {"date": "2026-12-22", "c": 13.5, "provisional": True}]}}
+b5 = stepB(dict(copy.deepcopy(seed), pending_orders=[dict(ordC, sector="Índice amplio")]), prov, "2026-12-22")
+assert [x["tipo"] for x in b5["alertas_provisorias"]] == ["mkt_pendiente_barra_provisoria"] and not b5["ledger"] and not b5["state"]["positions"], b5["alertas_provisorias"]
+b6 = stepB(dict(copy.deepcopy(seed), pending_orders=[dict(ordC, qty=360, sector="Índice amplio")]), pxC, "2026-12-22")
+ck = run("check", "--state", w("abck.json", b6["state"]), "--params", P)
+assert b6["state"]["exposures_pct"]["by_sleeve"]["systematic"] > 35 and not [x for x in ck["limits"] if x["name"].startswith("sector:")], ck
+vieja = copy.deepcopy(b6["state"])
+vieja["engine"]["version"] = "1.9"
+vieja["exposures_pct"]["by_sector"] = {"Índice amplio": vieja["exposures_pct"]["by_sleeve"]["systematic"]}
+assert [x for x in run("check", "--state", w("abck2.json", vieja), "--params", P)["limits"] if x["name"].startswith("sector:")][0]["status"] == "ok"
+# posición de exploración en el libro y su resumen
+b7 = stepB(dict(copy.deepcopy(seed), pending_orders=[{"idea_id": "AB-1", "instrument": "KO.US", "venue": "Exness", "asset_class": "cfd", "margin_class": "stock", "ccy": "USD", "direction": "long", "qty": 4, "type": "MKT",
+           "valid_from": "2026-12-22", "stop": 95.0, "targets": [105.0], "atr": 2.5, "sleeve": "exploration", "strategy_tag": "us_mean_reversion", "stop_basis": "toque", "prob_t1": 0.5}]),
+           {"KO.US": {"ccy": "USD", "source": "t", "closes": [{"date": "2026-12-22", "o": 100, "h": 101, "l": 99, "c": 100.5}]}}, "2026-12-22")
+xs = b7["state"]["sleeves"]["exploration"]
+assert xs["posiciones"] == 1 and close(xs["riesgo_abierto_pct"], 0.22, 0.02) and b7["state"]["positions"][0]["prob_t1"] == 0.5, xs
+# régimen: edad del dato; carry_v5
+cin = {"ticker": "T31Y7", "tem_monthly": 0.0218, "exp_deval_ref": 0.016, "exp_deval_market": 0.0169, "rt_cost_pct": 1.86, "months_to_maturity": 5.3, "fx_chg_20d": 0.01, "exp_infl_monthly": 0.0177,
+       "cer_ticker": "TZXY7", "cer_real_monthly": 0.005, "cer_rt_cost_pct": 2.7, "cer_months_to_maturity": 5.3, "prev_choice": "fija", "rp_change_4w_bp": 0}
+c4, c5_ = run("carry", "--inputs", w("c4.json", dict(cin, rule_version="carry_v4")), "--params", P), run("carry", "--inputs", w("c5.json", dict(cin, rule_version="carry_v5", cer_real_source="mediana_3r")), "--params", P)
+assert c5_["rule_version"] == "carry_v5" and c4["rule_version"] == "carry_v4" and {k: v for k, v in c4.items() if k not in ("rule_version", "rule", "cer_real_source")} == {k: v for k, v in c5_.items() if k not in ("rule_version", "rule", "cer_real_source")}
+print("AC ok: exploración %.2f%% del NAV por idea; hipótesis validadas sin capital; toque %.2fR contra cierre %.2fR; %d gemelos (percentil %.0f); SPY con dividendo %.3f%% contra %.3f%%"
+      % (z["risk_pct"], e1["AB-Z"]["r"], e1["AB-Z"]["r_stop_cierre"], g1["n"], g1["percentil"], b3["nav"]["bench"]["spy_tr_cum_pct"], b3["nav"]["bench"]["spy_cum_pct"]))
+print("TODOS LOS TESTS OK (incl. AC)")

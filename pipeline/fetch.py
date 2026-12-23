@@ -972,8 +972,10 @@ def engine_prices(out, q, latest, uni):
             items[key] = {"ccy": ccy, "source": src, "closes": rr}
 
     pv = PROV_INFO or {}
-    for sym in uni["us_etfs"] + uni["us_stocks"]:
-        add(sym + ".US", rcsv(out, "hist/us/%s.csv" % sym), "USD", us_src(out, sym) + " OHLC")
+    fijos = uni["us_etfs"] + uni["us_stocks"]
+    amp = {k: v for k, v in (rjson(out, "hist/ampliado_meta.json", {}) or {}).items() if not k.startswith("_")}  # universo ampliado (pipeline/ampliado.py)
+    for sym in fijos + sorted(k for k in amp if k not in fijos and os.path.exists(os.path.join(out, "hist/us/%s.csv" % k))):
+        add(sym + ".US", rcsv(out, "hist/us/%s.csv" % sym), "USD", ((amp[sym].get("src") or "ampliado") if sym in amp and sym not in fijos else us_src(out, sym)) + " OHLC")
         if sym in (pv.get("symbols") or []) and sym + ".US" in items:
             for r in items[sym + ".US"]["closes"]:
                 if r["date"] == pv.get("date"):
@@ -983,7 +985,7 @@ def engine_prices(out, q, latest, uni):
         ccy = "USD" if (sym.endswith(("D", "C")) and sym[:-1] in (uni["ar_bonds"] + [x[:-1] for x in uni["ar_bonds"]])) else "ARS"
         meta = rjson(out, "hist/ar_meta.json", {}).get(sym, {})
         add(sym, rcsv(out, "hist/ar/" + f), meta.get("ccy", ccy), meta.get("src", "data912 OHLC"))
-    for k in ("BTC", "ETH", "SOL"):
+    for k in ["BTC", "ETH", "SOL"] + sorted(k for k in amp if os.path.exists(os.path.join(out, "hist/crypto/%s.csv" % k))):
         add(k, rcsv(out, "hist/crypto/%s.csv" % k), "USD", ((rjson(out, "hist/crypto_meta.json", {}) or {}).get(k) or {}).get("src", "Kraken OHLC"))
     # cierres diarios archivados (sin OHLC) para todo lo demás de BYMA
     arch_dir = os.path.join(out, "closes")
@@ -1021,6 +1023,7 @@ def engine_prices(out, q, latest, uni):
     mep = (latest["items"].get("MEP") or {}).get("px")
     return {"asof": TODAY.isoformat(), "generated_at": STAMP, "mep": {"value": mep, "source": (latest["items"].get("MEP") or {}).get("src")},
             "mep_by_date": mep_by, "items": items,
+            "dividends": {s_ + ".US": v for s_, v in (rjson(out, "hist/us_dividends.json", {}) or {}).items()},  # referencias con dividendos (motor 2.0)
             "_doc": "Claves: BYMA con su símbolo (GGAL, AL30D, SPYD); EE.UU. con sufijo .US (SPY.US); cripto BTC/ETH/SOL. CEDEAR D derivado = ARS / MEP del día."}
 
 
