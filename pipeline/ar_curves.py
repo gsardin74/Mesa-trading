@@ -14,6 +14,11 @@ Además del último precio, cada letra y cada Boncer lleva la tasa al punto medi
 y el Boncer de referencia de carry_v5 (AR_20261223_1): la letra con pago final verificado, volumen de al menos ARS 1.000 M y punta de hasta
 1%, con el plazo más cercano a 4,5 meses; y el Boncer que cumple lo mismo con el vencimiento más cercano al de la letra (hasta 45 días).
 
+dollar_linked: letras atadas al dólar mayorista (LELINK y duales D…, sin cupón). La tasa en dólares sale del punto medio contra el último A3500
+publicado y la devaluación implícita, de compararla con la curva de Lecaps al mismo plazo (interpolada, también a punto medio). deval_ref
+la da al plazo de la letra de referencia de ref_carry, sólo con especies de punta de hasta 1% (AR_20261209_2). El vencimiento se lee del
+ticker. Los futuros de dólar de A3 siguen afuera: no hay fuente libre.
+
 Convenciones: liquidación T+1 hábil, ACT/365, precio de cotización como precio total (el cupón corrido de los
 soberanos es chico). Todo resultado lleva el precio usado y su fuente.
 """
@@ -99,7 +104,54 @@ def ref_carry(fijas, cers):
             "cer": c and {k: c[k] for k in ("ticker", "maturity", "tem_real_medio_365_12", "tem_real_365_12", "meses_365_12", "punta_pct", "v")}, "fuera": fuera}
 
 
-def build(quotes, cer_rows, today, holidays=()):
+MES_TK = {"E": 1, "F": 2, "M": 3, "A": 4, "Y": 5, "J": 6, "L": 7, "G": 8, "S": 9, "O": 10, "N": 11, "D": 12}
+
+
+def interp(puntos, x):
+    """Interpolación lineal; afuera del rango, el extremo más cercano. Devuelve (valor, extrapolado)."""
+    ps = sorted(puntos)
+    if not ps:
+        return None, None
+    if x <= ps[0][0] or x >= ps[-1][0]:
+        return (ps[0] if x <= ps[0][0] else ps[-1])[1], not ps[0][0] - 0.05 <= x <= ps[-1][0] + 0.05
+    for (a, u), (b, v) in zip(ps, ps[1:]):
+        if a <= x <= b:
+            return u + (v - u) * (x - a) / (b - a), False
+
+
+def dollar_linked(q, fijas, a3500, settle, ref=None):
+    """Devaluación implícita del mercado: LELINK contra Lecaps, al punto medio y en doceavos de año."""
+    curva = [(f["meses_365_12"], f["tem_medio_365_12"]) for f in fijas if f.get("tem_medio_365_12") is not None and not f.get("punta_ancha")]
+    a = a3500[-1] if a3500 else None
+    if not a or not curva:
+        return None
+    e, out = float(a["v"]), []
+    for s, r in q.items():
+        if len(s) != 5 or s[0] != "D" or not s[1:3].isdigit() or s[3] not in MES_TK or not s[4].isdigit():
+            continue
+        try:
+            mat = dt.date(2020 + int(s[4]), MES_TK[s[3]], int(s[1:3]))
+        except ValueError:
+            continue
+        pm, anc = punta(r)
+        days = (mat - settle).days
+        if not pm or days <= 0:
+            continue
+        m = days / MES
+        tu = (100 * e / pm) ** (MES / days) - 1
+        tl, ex = interp(curva, m)
+        out.append({"ticker": s, "maturity": mat.isoformat(), "days": days, "meses_365_12": round(m, 3), "px_medio": pm, "punta_pct": anc, "punta_ancha": anc > REF_PUNTA_MAX,
+                    "v": r.get("v"), "q_op": r.get("q_op"), "iliquida": (r.get("q_op") or 0) < 20, "tem_usd_medio_365_12": round(tu, 6), "tea_usd": round((1 + tu) ** 12 - 1, 5),
+                    "tem_lecap_365_12": round(tl, 6), "lecap_extrapolada": ex, "deval_implicita_365_12": round((1 + tl) / (1 + tu) - 1, 6)})
+    out.sort(key=lambda x: x["maturity"])
+    buenos = [(x["meses_365_12"], x["deval_implicita_365_12"]) for x in out if not x["punta_ancha"]]
+    d, ex = interp(buenos, ref["meses_365_12"]) if ref and buenos else (None, None)
+    return {"a3500": e, "a3500_date": a["date"], "nota": "vencimiento leído del ticker; punto medio; iliquida: menos de 20 operaciones; deval_implicita = (1 + TEM de la Lecap al mismo plazo) / (1 + TEM en USD) − 1",
+            "items": out, "deval_ref": None if d is None else {"plazo_de": ref["ticker"], "meses_365_12": ref["meses_365_12"], "deval_implicita_365_12": round(d, 6), "extrapolada": ex,
+                                                               "con": [x["ticker"] for x in out if not x["punta_ancha"]]}}
+
+
+def build(quotes, cer_rows, today, holidays=(), a3500_rows=()):
     master = json.load(open(os.path.join(HERE, "ar_instruments.json")))
     q = {}
     for k in ("ar_bonds", "ar_notes"):
@@ -186,6 +238,7 @@ def build(quotes, cer_rows, today, holidays=()):
                                   "infl_breakeven_mensual": round((1 + f["tem"]) / (1 + c["tem_real"]) - 1, 6),
                                   "infl_breakeven_mensual_365_12": round((1 + f["tem_365_12"]) / (1 + c["tem_real_365_12"]) - 1, 6)})
     out["ref_carry"] = ref_carry(out["pesos_fixed"], out["pesos_cer"])
+    out["dollar_linked"] = dollar_linked(q, out["pesos_fixed"], [r for r in a3500_rows or [] if r.get("v") not in (None, "")], settle, out["ref_carry"]["fija"])
     for k in ("hard_dollar", "pesos_fixed", "pesos_cer"):
         out[k].sort(key=lambda x: x["maturity"])
     return out

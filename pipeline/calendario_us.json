@@ -1,0 +1,853 @@
+{
+ "_doc": "Calendario de publicaciones de EE.UU. transcripto de las páginas oficiales. Actualizar cuando calendar_us.json diga por_vencer o cambie un cronograma (la FOMC lo revisó el 12-nov-2026).",
+ "verificado": "2026-12-23",
+ "fuentes": [
+  "https://www.bls.gov/schedule/2027/home.htm",
+  "https://www.bea.gov/news/schedule/next-year",
+  "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261112a.htm",
+  "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
+ ],
+ "faltan": "ventas minoristas (Census), ISM, subastas del Tesoro, y bancos centrales de otros países: buscarlos por web cuando importen. La reunión de la FOMC del 26 y 27-oct-2027 es de estrategia, sin decisión de tasas.",
+ "events": [
+  {
+   "date": "2026-12-23",
+   "time_et": "08:30",
+   "event": "PIB, tercera estimación",
+   "period": "3T-2026",
+   "impact": "medio",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2026-12-23",
+   "time_et": "08:30",
+   "event": "Ingreso, gasto y PCE",
+   "period": "nov-2026",
+   "impact": "alto",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2026-12-30",
+   "time_et": "14:00",
+   "event": "Minutas de la FOMC",
+   "period": "reunión del 8 y 9-dic-2026",
+   "impact": "medio",
+   "source": "federalreserve.gov"
+  },
+  {
+   "date": "2027-01-05",
+   "time_et": "10:00",
+   "event": "JOLTS (vacantes laborales)",
+   "period": "nov-2026",
+   "impact": "medio",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-01-07",
+   "time_et": "08:30",
+   "event": "Balanza comercial",
+   "period": "nov-2026",
+   "impact": "bajo",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-01-08",
+   "time_et": "08:30",
+   "event": "Empleo (nóminas y desempleo)",
+   "period": "dic-2026",
+   "impact": "alto",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-01-13",
+   "time_et": "08:30",
+   "event": "IPC (CPI)",
+   "period": "dic-2026",
+   "impact": "alto",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-01-14",
+   "time_et": "08:30",
+   "event": "Precios al productor (PPI)",
+   "period": "dic-2026",
+   "impact": "medio",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-01-27",
+   "time_et": "14:00",
+   "event": "Decisión de la FOMC",
+   "period": "reunión del 26 y 27-01-2027",
+   "impact": "alto",
+   "source": "federalreserve.gov"
+  },
+  {
+   "date": "2027-01-28",
+   "time_et": "08:30",
+   "event": "Ingreso, gasto y PCE",
+   "period": "dic-2026",
+   "impact": "alto",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-01-28",
+   "time_et": "08:30",
+   "event": "PIB, estimación adelantada",
+   "period": "4T-2026",
+   "impact": "alto",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-01-29",
+   "time_et": "08:30",
+   "event": "Costo laboral (ECI)",
+   "period": "4T-2026",
+   "impact": "medio",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-02-02",
+   "time_et": "10:00",
+   "event": "JOLTS (vacantes laborales)",
+   "period": "dic-2026",
+   "impact": "medio",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-02-04",
+   "time_et": "08:30",
+   "event": "Balanza comercial",
+   "period": "dic-2026",
+   "impact": "bajo",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-02-05",
+   "time_et": "08:30",
+   "event": "Empleo (nóminas y desempleo)",
+   "period": "ene-2027",
+   "impact": "alto",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-02-11",
+   "time_et": "08:30",
+   "event": "IPC (CPI)",
+   "period": "ene-2027",
+   "impact": "alto",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-02-12",
+   "time_et": "08:30",
+   "event": "Precios al productor (PPI)",
+   "period": "ene-2027",
+   "impact": "medio",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-02-17",
+   "time_et": "14:00",
+   "event": "Minutas de la FOMC",
+   "period": "reunión del 27-01-2027 (fecha por regla: tres semanas después)",
+   "impact": "medio",
+   "source": "federalreserve.gov"
+  },
+  {
+   "date": "2027-02-25",
+   "time_et": "08:30",
+   "event": "Ingreso, gasto y PCE",
+   "period": "ene-2027",
+   "impact": "alto",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-02-25",
+   "time_et": "08:30",
+   "event": "PIB, estimación segunda",
+   "period": "4T-2026",
+   "impact": "medio",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-03-05",
+   "time_et": "08:30",
+   "event": "Empleo (nóminas y desempleo)",
+   "period": "feb-2027",
+   "impact": "alto",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-03-09",
+   "time_et": "08:30",
+   "event": "Balanza comercial",
+   "period": "ene-2027",
+   "impact": "bajo",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-03-09",
+   "time_et": "10:00",
+   "event": "JOLTS (vacantes laborales)",
+   "period": "ene-2027",
+   "impact": "medio",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-03-10",
+   "time_et": "08:30",
+   "event": "IPC (CPI)",
+   "period": "feb-2027",
+   "impact": "alto",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-03-12",
+   "time_et": "08:30",
+   "event": "Precios al productor (PPI)",
+   "period": "feb-2027",
+   "impact": "medio",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-03-17",
+   "time_et": "14:00",
+   "event": "Decisión de la FOMC",
+   "period": "reunión del 16 y 17-03-2027",
+   "impact": "alto",
+   "source": "federalreserve.gov"
+  },
+  {
+   "date": "2027-03-30",
+   "time_et": "10:00",
+   "event": "JOLTS (vacantes laborales)",
+   "period": "feb-2027",
+   "impact": "medio",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-03-31",
+   "time_et": "08:30",
+   "event": "Ingreso, gasto y PCE",
+   "period": "feb-2027",
+   "impact": "alto",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-03-31",
+   "time_et": "08:30",
+   "event": "PIB, estimación tercera",
+   "period": "4T-2026",
+   "impact": "medio",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-04-02",
+   "time_et": "08:30",
+   "event": "Empleo (nóminas y desempleo)",
+   "period": "mar-2027",
+   "impact": "alto",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-04-06",
+   "time_et": "08:30",
+   "event": "Balanza comercial",
+   "period": "feb-2027",
+   "impact": "bajo",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-04-07",
+   "time_et": "14:00",
+   "event": "Minutas de la FOMC",
+   "period": "reunión del 17-03-2027 (fecha por regla: tres semanas después)",
+   "impact": "medio",
+   "source": "federalreserve.gov"
+  },
+  {
+   "date": "2027-04-13",
+   "time_et": "08:30",
+   "event": "IPC (CPI)",
+   "period": "mar-2027",
+   "impact": "alto",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-04-14",
+   "time_et": "08:30",
+   "event": "Precios al productor (PPI)",
+   "period": "mar-2027",
+   "impact": "medio",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-04-28",
+   "time_et": "14:00",
+   "event": "Decisión de la FOMC",
+   "period": "reunión del 27 y 28-04-2027",
+   "impact": "alto",
+   "source": "federalreserve.gov"
+  },
+  {
+   "date": "2027-04-29",
+   "time_et": "08:30",
+   "event": "Ingreso, gasto y PCE",
+   "period": "mar-2027",
+   "impact": "alto",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-04-29",
+   "time_et": "08:30",
+   "event": "PIB, estimación adelantada",
+   "period": "1T-2027",
+   "impact": "alto",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-04-30",
+   "time_et": "08:30",
+   "event": "Costo laboral (ECI)",
+   "period": "1T-2027",
+   "impact": "medio",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-05-04",
+   "time_et": "10:00",
+   "event": "JOLTS (vacantes laborales)",
+   "period": "mar-2027",
+   "impact": "medio",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-05-05",
+   "time_et": "08:30",
+   "event": "Balanza comercial",
+   "period": "mar-2027",
+   "impact": "bajo",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-05-07",
+   "time_et": "08:30",
+   "event": "Empleo (nóminas y desempleo)",
+   "period": "abr-2027",
+   "impact": "alto",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-05-12",
+   "time_et": "08:30",
+   "event": "IPC (CPI)",
+   "period": "abr-2027",
+   "impact": "alto",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-05-13",
+   "time_et": "08:30",
+   "event": "Precios al productor (PPI)",
+   "period": "abr-2027",
+   "impact": "medio",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-05-19",
+   "time_et": "14:00",
+   "event": "Minutas de la FOMC",
+   "period": "reunión del 28-04-2027 (fecha por regla: tres semanas después)",
+   "impact": "medio",
+   "source": "federalreserve.gov"
+  },
+  {
+   "date": "2027-05-27",
+   "time_et": "08:30",
+   "event": "Ingreso, gasto y PCE",
+   "period": "abr-2027",
+   "impact": "alto",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-05-27",
+   "time_et": "08:30",
+   "event": "PIB, estimación segunda",
+   "period": "1T-2027",
+   "impact": "medio",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-06-02",
+   "time_et": "10:00",
+   "event": "JOLTS (vacantes laborales)",
+   "period": "abr-2027",
+   "impact": "medio",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-06-04",
+   "time_et": "08:30",
+   "event": "Empleo (nóminas y desempleo)",
+   "period": "may-2027",
+   "impact": "alto",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-06-09",
+   "time_et": "08:30",
+   "event": "Balanza comercial",
+   "period": "abr-2027",
+   "impact": "bajo",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-06-09",
+   "time_et": "14:00",
+   "event": "Decisión de la FOMC",
+   "period": "reunión del 8 y 9-06-2027",
+   "impact": "alto",
+   "source": "federalreserve.gov"
+  },
+  {
+   "date": "2027-06-10",
+   "time_et": "08:30",
+   "event": "IPC (CPI)",
+   "period": "may-2027",
+   "impact": "alto",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-06-11",
+   "time_et": "08:30",
+   "event": "Precios al productor (PPI)",
+   "period": "may-2027",
+   "impact": "medio",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-06-25",
+   "time_et": "08:30",
+   "event": "Ingreso, gasto y PCE",
+   "period": "may-2027",
+   "impact": "alto",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-06-25",
+   "time_et": "08:30",
+   "event": "PIB, estimación tercera",
+   "period": "1T-2027",
+   "impact": "medio",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-06-29",
+   "time_et": "10:00",
+   "event": "JOLTS (vacantes laborales)",
+   "period": "may-2027",
+   "impact": "medio",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-06-30",
+   "time_et": "14:00",
+   "event": "Minutas de la FOMC",
+   "period": "reunión del 9-06-2027 (fecha por regla: tres semanas después)",
+   "impact": "medio",
+   "source": "federalreserve.gov"
+  },
+  {
+   "date": "2027-07-02",
+   "time_et": "08:30",
+   "event": "Empleo (nóminas y desempleo)",
+   "period": "jun-2027",
+   "impact": "alto",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-07-07",
+   "time_et": "08:30",
+   "event": "Balanza comercial",
+   "period": "may-2027",
+   "impact": "bajo",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-07-14",
+   "time_et": "08:30",
+   "event": "IPC (CPI)",
+   "period": "jun-2027",
+   "impact": "alto",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-07-15",
+   "time_et": "08:30",
+   "event": "Precios al productor (PPI)",
+   "period": "jun-2027",
+   "impact": "medio",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-07-28",
+   "time_et": "14:00",
+   "event": "Decisión de la FOMC",
+   "period": "reunión del 27 y 28-07-2027",
+   "impact": "alto",
+   "source": "federalreserve.gov"
+  },
+  {
+   "date": "2027-07-29",
+   "time_et": "08:30",
+   "event": "Ingreso, gasto y PCE",
+   "period": "jun-2027",
+   "impact": "alto",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-07-29",
+   "time_et": "08:30",
+   "event": "PIB, estimación adelantada",
+   "period": "2T-2027",
+   "impact": "alto",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-07-30",
+   "time_et": "08:30",
+   "event": "Costo laboral (ECI)",
+   "period": "2T-2027",
+   "impact": "medio",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-08-03",
+   "time_et": "10:00",
+   "event": "JOLTS (vacantes laborales)",
+   "period": "jun-2027",
+   "impact": "medio",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-08-05",
+   "time_et": "08:30",
+   "event": "Balanza comercial",
+   "period": "jun-2027",
+   "impact": "bajo",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-08-06",
+   "time_et": "08:30",
+   "event": "Empleo (nóminas y desempleo)",
+   "period": "jul-2027",
+   "impact": "alto",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-08-10",
+   "time_et": "08:30",
+   "event": "Precios al productor (PPI)",
+   "period": "jul-2027",
+   "impact": "medio",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-08-11",
+   "time_et": "08:30",
+   "event": "IPC (CPI)",
+   "period": "jul-2027",
+   "impact": "alto",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-08-18",
+   "time_et": "14:00",
+   "event": "Minutas de la FOMC",
+   "period": "reunión del 28-07-2027 (fecha por regla: tres semanas después)",
+   "impact": "medio",
+   "source": "federalreserve.gov"
+  },
+  {
+   "date": "2027-08-25",
+   "time_et": "08:30",
+   "event": "Ingreso, gasto y PCE",
+   "period": "jul-2027",
+   "impact": "alto",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-08-25",
+   "time_et": "08:30",
+   "event": "PIB, estimación segunda",
+   "period": "2T-2027",
+   "impact": "medio",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-08-31",
+   "time_et": "10:00",
+   "event": "JOLTS (vacantes laborales)",
+   "period": "jul-2027",
+   "impact": "medio",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-09-03",
+   "time_et": "08:30",
+   "event": "Empleo (nóminas y desempleo)",
+   "period": "ago-2027",
+   "impact": "alto",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-09-08",
+   "time_et": "08:30",
+   "event": "Balanza comercial",
+   "period": "jul-2027",
+   "impact": "bajo",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-09-10",
+   "time_et": "08:30",
+   "event": "Precios al productor (PPI)",
+   "period": "ago-2027",
+   "impact": "medio",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-09-14",
+   "time_et": "08:30",
+   "event": "IPC (CPI)",
+   "period": "ago-2027",
+   "impact": "alto",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-09-15",
+   "time_et": "14:00",
+   "event": "Decisión de la FOMC",
+   "period": "reunión del 14 y 15-09-2027",
+   "impact": "alto",
+   "source": "federalreserve.gov"
+  },
+  {
+   "date": "2027-09-30",
+   "time_et": "08:30",
+   "event": "Ingreso, gasto y PCE",
+   "period": "ago-2027",
+   "impact": "alto",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-09-30",
+   "time_et": "08:30",
+   "event": "PIB, estimación tercera",
+   "period": "2T-2027",
+   "impact": "medio",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-10-05",
+   "time_et": "10:00",
+   "event": "JOLTS (vacantes laborales)",
+   "period": "ago-2027",
+   "impact": "medio",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-10-06",
+   "time_et": "08:30",
+   "event": "Balanza comercial",
+   "period": "ago-2027",
+   "impact": "bajo",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-10-06",
+   "time_et": "14:00",
+   "event": "Minutas de la FOMC",
+   "period": "reunión del 15-09-2027 (fecha por regla: tres semanas después)",
+   "impact": "medio",
+   "source": "federalreserve.gov"
+  },
+  {
+   "date": "2027-10-08",
+   "time_et": "08:30",
+   "event": "Empleo (nóminas y desempleo)",
+   "period": "sep-2027",
+   "impact": "alto",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-10-14",
+   "time_et": "08:30",
+   "event": "IPC (CPI)",
+   "period": "sep-2027",
+   "impact": "alto",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-10-15",
+   "time_et": "08:30",
+   "event": "Precios al productor (PPI)",
+   "period": "sep-2027",
+   "impact": "medio",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-10-28",
+   "time_et": "08:30",
+   "event": "Ingreso, gasto y PCE",
+   "period": "sep-2027",
+   "impact": "alto",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-10-28",
+   "time_et": "08:30",
+   "event": "PIB, estimación adelantada",
+   "period": "3T-2027",
+   "impact": "alto",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-10-29",
+   "time_et": "08:30",
+   "event": "Costo laboral (ECI)",
+   "period": "3T-2027",
+   "impact": "medio",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-11-02",
+   "time_et": "10:00",
+   "event": "JOLTS (vacantes laborales)",
+   "period": "sep-2027",
+   "impact": "medio",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-11-04",
+   "time_et": "08:30",
+   "event": "Balanza comercial",
+   "period": "sep-2027",
+   "impact": "bajo",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-11-05",
+   "time_et": "08:30",
+   "event": "Empleo (nóminas y desempleo)",
+   "period": "oct-2027",
+   "impact": "alto",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-11-10",
+   "time_et": "08:30",
+   "event": "IPC (CPI)",
+   "period": "oct-2027",
+   "impact": "alto",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-11-12",
+   "time_et": "08:30",
+   "event": "Precios al productor (PPI)",
+   "period": "oct-2027",
+   "impact": "medio",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-11-17",
+   "time_et": "14:00",
+   "event": "Decisión de la FOMC",
+   "period": "reunión del 16 y 17-11-2027",
+   "impact": "alto",
+   "source": "federalreserve.gov"
+  },
+  {
+   "date": "2027-11-24",
+   "time_et": "08:30",
+   "event": "Ingreso, gasto y PCE",
+   "period": "oct-2027",
+   "impact": "alto",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-11-24",
+   "time_et": "08:30",
+   "event": "PIB, estimación segunda",
+   "period": "3T-2027",
+   "impact": "medio",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-12-01",
+   "time_et": "10:00",
+   "event": "JOLTS (vacantes laborales)",
+   "period": "oct-2027",
+   "impact": "medio",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-12-03",
+   "time_et": "08:30",
+   "event": "Empleo (nóminas y desempleo)",
+   "period": "nov-2027",
+   "impact": "alto",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-12-07",
+   "time_et": "08:30",
+   "event": "Balanza comercial",
+   "period": "oct-2027",
+   "impact": "bajo",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-12-08",
+   "time_et": "14:00",
+   "event": "Minutas de la FOMC",
+   "period": "reunión del 17-11-2027 (fecha por regla: tres semanas después)",
+   "impact": "medio",
+   "source": "federalreserve.gov"
+  },
+  {
+   "date": "2027-12-10",
+   "time_et": "08:30",
+   "event": "IPC (CPI)",
+   "period": "nov-2027",
+   "impact": "alto",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-12-15",
+   "time_et": "08:30",
+   "event": "Precios al productor (PPI)",
+   "period": "nov-2027",
+   "impact": "medio",
+   "source": "bls.gov"
+  },
+  {
+   "date": "2027-12-22",
+   "time_et": "08:30",
+   "event": "Ingreso, gasto y PCE",
+   "period": "nov-2027",
+   "impact": "alto",
+   "source": "bea.gov"
+  },
+  {
+   "date": "2027-12-22",
+   "time_et": "08:30",
+   "event": "PIB, estimación tercera",
+   "period": "3T-2027",
+   "impact": "medio",
+   "source": "bea.gov"
+  }
+ ]
+}

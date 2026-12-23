@@ -2,7 +2,7 @@ name: tests
 on:
   push:
     branches: [main]
-    paths: ["engine.py", "params.json", "tests.py", "tests_datos.py", "pipeline/**"]
+    paths: ["engine.py", "params.json", "tests.py", "tests_datos.py", "pipeline/**", "research/puerta_reglas.py"]
   pull_request:
   workflow_dispatch:
 jobs:
@@ -12,5 +12,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 tests.py
+      - run: pip install --break-system-packages -q numpy   # lo usa research/puerta_reglas.py
       - run: python3 tests_datos.py
-      - run: python3 -m py_compile pipeline/fetch.py pipeline/strategies.py pipeline/ampliado.py pipeline/candidatas.py
+      - run: python3 -m py_compile pipeline/fetch.py pipeline/strategies.py pipeline/ampliado.py pipeline/candidatas.py pipeline/extras.py

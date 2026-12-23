@@ -237,4 +237,40 @@ vig["nav"] = round(vig["nav"] + 5, 2)
 open(lg, "w").write(json.dumps(vig) + "\n")
 fc2 = estrategias_en(o13, ids13)["nucleo_bh_v1"]["forward_check"]
 assert not fc2["ok"] and fc2["datos_revisados"] == 0 and fc2["diferencias"], fc2
+# complementos del 23-dic (cola técnica): opciones, ADR, especie D, LELINK, calendario, control de calidad, puerta de reglas
+import datetime as _dt, importlib.util as _iu, json as _js, os as _os, tempfile as _tf
+_R = _os.path.dirname(_os.path.abspath(__file__))
+
+
+def _mod(n, d="pipeline"):
+    s = _iu.spec_from_file_location(n, _os.path.join(_R, d, n + ".py")); m = _iu.module_from_spec(s); s.loader.exec_module(m); return m
+
+
+X, C, F2, G = _mod("extras"), _mod("ar_curves"), _mod("fetch"), _mod("puerta_reglas", "research")
+_h = _dt.date(2026, 12, 23)
+o = X.opcion("GFGC5400FE", _h); assert (o["underlying"], o["type"], o["strike"], o["expiry"], o["lectura"]) == ("GGAL", "call", 5400.0, "2027-02-19", "segura")
+o = X.opcion("ALUV700.AB", _h); assert (o["type"], o["strike"], o["expiry"]) == ("put", 700.0, "2027-04-16")
+assert X.opcion("BMAV10000A", _h)["lectura"] == "dudosa" and X.opcion("YPFC10000F", _h)["expiry"] == "2027-02-19" and X.opcion("ZZZC10FE", _h) is None and X.opcion("GFG", _h) is None
+assert X.tercer_viernes(2027, 2, {"2027-02-19"}).isoformat() == "2027-02-18"
+_c = {"BBD": {"c": 4350.0}, "BB": {"c": 7605.0}, "MSFTD": {"c": 16.11}, "MSFT": {"c": 26800.0}}
+assert not F2.es_especie_d("BBD", _c, 1664.0) and F2.es_especie_d("MSFTD", _c, 1664.0) and F2.es_especie_d("SPYD", {}, None)
+_f = [{"meses_365_12": m, "tem_medio_365_12": 0.022, "punta_ancha": False} for m in (1.0, 4.0)]
+d = C.dollar_linked({"D31M7": {"px_bid": 160000.0, "px_ask": 160150.0, "q_op": 361}, "D10Y7": {"px_bid": 158500.0, "px_ask": 162750.0, "q_op": 8}, "DICP": {"px_bid": 1, "px_ask": 1}},
+                    _f, [{"date": "2026-12-22", "v": "1627.707"}], _dt.date(2026, 12, 24), {"ticker": "T30A7", "meses_365_12": 4.175})
+assert [x["ticker"] for x in d["items"]] == ["D31M7", "D10Y7"] and d["deval_ref"]["con"] == ["D31M7"] and 0.016 < d["items"][0]["deval_implicita_365_12"] < 0.0175 and d["items"][1]["punta_ancha"]
+assert C.interp([(1, 10), (3, 30)], 2) == (20, False) and C.interp([(1, 10), (3, 30)], 9) == (30, True)
+k = X.calendario(_h); assert k["events"][0]["date"] == "2026-12-23" and not k["por_vencer"] and all(_dt.date.fromisoformat(e["date"]).weekday() < 5 for e in k["events"])
+assert X.calendario(_dt.date(2027, 11, 25))["por_vencer"]
+with _tf.TemporaryDirectory() as t_:
+    for p_, v_ in (("hist/us_dividends.json", {"SPY": [{"ex": "2026-12-18"}], "QQQ": []}), ("hist/ar_meta.json", {"XD": {"kind": "cedears_d_derivado"}}), ("closes/2026-12-22.json", {"px": {"XD": [10.0, 100, "USD"]}})):
+        X.escribir(t_, p_, v_)
+    _os.makedirs(t_ + "/hist/ar", exist_ok=True); open(t_ + "/hist/ar/XD.csv", "w").write("date,o,h,l,c,v\n2026-12-22,9,9,9,9.8,900\n")
+    _os.makedirs(t_ + "/hist/us", exist_ok=True); open(t_ + "/hist/us/SPY.csv", "w").write("date,o,h,l,c,v\n2026-12-21,7,7,7,7,0\n2026-12-22,7,8,6,7,50\n")
+    q_ = X.qc(t_, _h); assert {(a["check"], a["symbol"]) for a in q_["avisos"]} == {("cedear_d_precio_pct", "XD"), ("cedear_d_volumen_veces", "XD"), ("barra_relleno_us", "SPY.US"), ("dividendo_referencias", "QQQ")}
+    assert X.cedears_d(t_)["items"]["XD"]["adv_usd"] == 1000
+import numpy as _np
+_g = _np.random.default_rng(3); _r = _g.normal(0.0004, 0.01, (1500, 1))
+assert G.ruido((_r > 0).astype(float), _r, [0.0])["pasa"] and not G.ruido(_np.ones((1500, 1)), _r, [0.0])["pasa"]
+assert G.cortar(["2024-12-22", "2024-12-23", "2026-12-22"]) == (["2024-12-22"], ["2024-12-23", "2026-12-22"])
+print("complementos ok: %d avisos de calidad en el caso armado; opciones, ADR, LELINK, calendario y puerta de reglas" % len(q_["avisos"]))
 print("capa de datos: 13 escenarios ok")
