@@ -388,7 +388,7 @@ def metrics(nav_hist, trades, rf=None):
 
 
 # ---------------- sensibilidad del núcleo a la financiación real (EXT_20261213_2, aprobada por Gastón el 13-dic) ----------------
-NETO_IDS = ("lrs_v1", "lrs_v2")
+NETO_IDS = ("lrs_v1", "lrs_v2", "rsi2_us_v1")  # rsi2_us_v1 también opera CFD de US500 y USTEC (CLAUDE_20261223_5)
 CFD_DE = {"SPY": "US500", "QQQ": "USTEC"}  # activo de la regla -> símbolo del CFD que se opera en Exness
 
 
@@ -494,7 +494,29 @@ def dsr(sr_ann, per_year, T, skew, kurt, trials_sr):
 # diferencias del registro con causa verificada: se siguen publicando, pero no marcan error. Valen sólo para ese par exacto de
 # valores: si el registro o la re-simulación cambian, vuelve a saltar.
 FWD_EXPLICADAS = {("ar_mom_v1", "2026-12-16", 10612.96, 10697.81): (
-    "registrado el 16-dic 21:58Z con el MEP del 15-dic (1.662,81), porque AL30/AL30D todavía no tenía la barra del 16 (1.649,81); desde el 18-dic no se registra una rueda sin su MEP")}
+    "registrado el 16-dic 21:58Z con el MEP del 15-dic (1.662,81), porque AL30/AL30D todavía no tenía la barra del 16 (1.649,81); desde el 18-dic no se registra una rueda sin su MEP"),
+    ("nucleo_bh_v1", "2026-12-21", 9904.39, 9904.42): (
+    "dato revisado: la apertura de QQQ del 21-dic pasó de 679,91 a 679,905 entre la completa de las 11:03Z y la de las 21:43Z del 22-dic "
+    "(la primera vino de la fuente de respaldo, con 2 decimales); la compra se hace a la apertura: 7,353914 → 7,353969 QQQ (BO_20261222_1). "
+    "closes_sha no lo vio porque sólo hashea cierres; desde el 2026-12-23 cada línea guarda también bars_sha")}
+
+
+def _closes_sha(st, day):
+    """Hash de cierres como se registró hasta el 2026-12-22 (ventana final de la lista concatenada de activos)."""
+    closes = [(s_, d_, round(b["c"], 6)) for s_ in st["assets"] for d_, b in sorted(st["px"][s_].items()) if d_ <= day][-300 * len(st["assets"]):]
+    return hashlib.sha256(json.dumps(closes).encode()).hexdigest()[:12]
+
+
+def _bars_sha(st, day, kind=None):
+    """Hash de lo que fija el NAV de la regla hasta day (BO_20261222_1): apertura y cierre de las últimas 300 ruedas de cada activo
+    (los fills son a la apertura) y, en reglas en pesos, el MEP de esos días."""
+    rows = []
+    for s_ in st["assets"]:
+        ser = [(d_, b) for d_, b in sorted(st["px"][s_].items()) if d_ <= day][-300:]
+        rows += [(s_, d_, round(b.get("o") if b.get("o") is not None else b["c"], 6), round(b["c"], 6)) for d_, b in ser]
+    if kind == "ar_usd":
+        rows += [("MEP", d_, round(v, 6)) for d_, v in sorted(MEP.items()) if d_ <= day][-300:]
+    return hashlib.sha256(json.dumps(rows).encode()).hexdigest()[:12]
 
 
 def forward_log(sid, rec, fw, st, last_day, kind=None):
@@ -507,11 +529,10 @@ def forward_log(sid, rec, fw, st, last_day, kind=None):
         old = [json.loads(x) for x in open(p) if x.strip()]
     except FileNotFoundError:
         old = []
-    closes = [(s_, d_, round(b["c"], 6)) for s_ in st["assets"] for d_, b in sorted(st["px"][s_].items()) if d_ <= last_day][-300 * len(st["assets"]):]
     entry = {"date": last_day, "logged_at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
              "nav": round(fw[-1][1], 2) if fw else None, "positions": rec["positions_now"], "target_next": rec["target_next"],
              "signal": rec["signal_now"], "n_trades": len(rec.get("_fw_trades_all") or []), "code": CODE_SHA,
-             "closes_sha": hashlib.sha256(json.dumps(closes).encode()).hexdigest()[:12]}
+             "closes_sha": _closes_sha(st, last_day), "bars_sha": _bars_sha(st, last_day, kind)}
     resim = {dd: round(v, 2) for dd, v in fw}
     mism = [{"date": e["date"], "registrado": e["nav"], "re_simulado": resim.get(e["date"])} for e in old
             if e.get("nav") is not None and e["date"] in resim and abs(resim[e["date"]] - e["nav"]) > 0.01]
@@ -519,10 +540,23 @@ def forward_log(sid, rec, fw, st, last_day, kind=None):
         pv = (json.load(open(os.path.join(A.data, "manifest.json"))) or {}).get("us_provisional_bars") or {}
     except (OSError, ValueError):
         pv = {}
+    by_date = {e["date"]: e for e in old}
     for m in mism:
         why = FWD_EXPLICADAS.get((sid, m["date"], m["registrado"], m["re_simulado"]))
         if why:
             m["explicada"] = why
+            continue
+        # dato revisado (BO_20261222_1): si cambiaron los precios con que se registró ese día, la diferencia se informa pero no es
+        # una alteración del registro; con los mismos precios, una diferencia sigue marcando error
+        e = by_date.get(m["date"]) or {}
+        if e.get("bars_sha"):
+            now_sha, was = _bars_sha(st, m["date"], kind), e["bars_sha"]
+        else:
+            now_sha, was = _closes_sha(st, m["date"]), e.get("closes_sha")
+        if was and now_sha != was:
+            m["dato_revisado"] = True
+            m["explicada"] = "dato revisado: los precios de ese día cambiaron desde el registro (%s %s → %s); el registro no se reescribe" % (
+                "bars_sha" if e.get("bars_sha") else "closes_sha", was, now_sha)
     provisional = pv.get("date") == last_day and any(s_ in (pv.get("symbols") or []) for s_ in st["assets"])
     if kind == "ar_usd" and last_day not in MEP:  # precios de hoy con el MEP de ayer: se registra cuando esté el MEP del día
         provisional = True
@@ -532,7 +566,9 @@ def forward_log(sid, rec, fw, st, last_day, kind=None):
         old.append(entry)
     return {"ok": all(m.get("explicada") for m in mism), "registros": len(old), "desde": old[0]["date"] if old else None, "diferencias": mism[:10],
             "pendiente_por_provisoria": provisional,
-            "nota": "re-simulado contra registrado (NAV, tolerancia USD 0,01); el registro no se reescribe; un día con barra provisoria o sin MEP del día se registra con la oficial"}
+            "datos_revisados": sum(1 for m in mism if m.get("dato_revisado")),
+            "nota": "re-simulado contra registrado (NAV, tolerancia USD 0,01); el registro no se reescribe; un día con barra provisoria o sin MEP del día se registra con la oficial; "
+                    "una diferencia con precios revisados (bars_sha o closes_sha distinto) se informa como dato revisado y no marca error"}
 
 
 CP1_REGLAS = ("lrs_v1", "trend_multi_v1")  # charter sección 4, reglas en cash

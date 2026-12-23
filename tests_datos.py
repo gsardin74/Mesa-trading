@@ -185,4 +185,56 @@ F.get_json = get_json_caido
 F.MANIFEST.clear()
 assert F.source("fred:X", F.fred, "X") is None and "clave-de-prueba" not in json.dumps(F.MANIFEST) and "400" in F.MANIFEST["fred:X"]["error"], F.MANIFEST
 del os.environ["FRED_API_KEY"]
-print("capa de datos: 12 escenarios ok")
+
+
+# 13. registro forward: un precio revisado se informa como dato revisado (no es error); con los mismos precios, una diferencia
+#     sigue marcando error (BO_20261222_1). rsi2_us_v1 publica el neto con la financiación de la cuenta (CLAUDE_20261223_5)
+def estrategias_en(out, ids):
+    import subprocess
+    cfg = json.load(open(os.path.join(HERE, "pipeline", "strategies.json")))
+    cfg["strategies"] = [x for x in cfg["strategies"] if x["id"] in ids]
+    json.dump(cfg, open(out + "/cfg.json", "w"))
+    r = subprocess.run([sys.executable, os.path.join(HERE, "pipeline", "strategies.py"), "--data", out, "--engine", os.path.join(HERE, "engine.py"),
+                        "--params", os.path.join(HERE, "params.json"), "--config", out + "/cfg.json"], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return {i: json.load(open(out + "/strategies/%s.json" % i)) for i in ids}
+
+
+import random
+random.seed(5)
+o13 = tempfile.mkdtemp()
+os.makedirs(o13 + "/hist/us")
+os.makedirs(o13 + "/engine")
+d13 = [(dt.date(2026, 12, 22) - dt.timedelta(days=i)).isoformat() for i in range(1200) if (dt.date(2026, 12, 22) - dt.timedelta(days=i)).weekday() < 5][::-1]
+for s in ("SPY", "QQQ"):
+    px = 100.0
+    with open(o13 + "/hist/us/%s.csv" % s, "w") as fh:
+        fh.write("date,o,h,l,c,v\n")
+        for d in d13:
+            px *= 1 + 0.0008 + random.gauss(0, 0.006)
+            fh.write("%s,%.4f,%.4f,%.4f,%.4f,1\n" % (d, px, px, px, px))
+json.dump({"items": {}}, open(o13 + "/engine/prices_universe.json", "w"))
+ids13 = ("nucleo_bh_v1", "rsi2_us_v1")
+r13 = estrategias_en(o13, ids13)
+lg = o13 + "/strategies/forward_log/nucleo_bh_v1.jsonl"
+lin = [json.loads(x) for x in open(lg)]
+assert lin and lin[-1].get("bars_sha") and lin[-1].get("closes_sha"), lin
+assert "neto_realista" in r13["rsi2_us_v1"] and r13["rsi2_us_v1"]["neto_realista"]["filas"][0]["financiacion_usd"] == 0, r13["rsi2_us_v1"].keys()
+assert any(f["financiacion"].startswith("swap") for f in r13["rsi2_us_v1"]["neto_realista"]["filas"])
+# el cierre de SPY del último día se revisa: la diferencia queda como dato revisado y el chequeo sigue en ok
+rows = open(o13 + "/hist/us/SPY.csv").read().splitlines()
+d_, o_, h_, l_, c_, v_ = rows[-1].split(",")
+rows[-1] = ",".join([d_, o_, h_, l_, "%.4f" % (float(c_) * 1.01), v_])
+open(o13 + "/hist/us/SPY.csv", "w").write("\n".join(rows) + "\n")
+fc = estrategias_en(o13, ids13)["nucleo_bh_v1"]["forward_check"]
+assert fc["ok"] and fc["datos_revisados"] == 1 and fc["diferencias"][0]["dato_revisado"], fc
+assert len([json.loads(x) for x in open(lg)]) == len(lin)  # el registro no se reescribe
+# mismos precios que el registro pero otro NAV: es un error
+open(lg, "w").write("")
+estrategias_en(o13, ids13)  # vuelve a registrar el día con los precios vigentes
+vig = [json.loads(x) for x in open(lg)][-1]
+vig["nav"] = round(vig["nav"] + 5, 2)
+open(lg, "w").write(json.dumps(vig) + "\n")
+fc2 = estrategias_en(o13, ids13)["nucleo_bh_v1"]["forward_check"]
+assert not fc2["ok"] and fc2["datos_revisados"] == 0 and fc2["diferencias"], fc2
+print("capa de datos: 13 escenarios ok")
