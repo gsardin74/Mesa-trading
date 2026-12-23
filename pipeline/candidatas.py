@@ -121,7 +121,7 @@ def indicadores(b):
     return I
 
 
-def atr_pctl(I, i, n=252, minimo=120):
+def atr_pctl(I, i, n=252, minimo=100):
     """Percentil de ATR/cierre en la ventana de un año (incluye la rueda i)."""
     if not I["atr"][i]:
         return None
