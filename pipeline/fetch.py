@@ -261,6 +261,13 @@ def usd_species(sym, symbols):
     return any(o != sym and o.startswith(pre) and len(o) in (len(sym) - 1, len(sym)) for o in symbols)
 
 
+def vol_ultima_rueda(out):
+    """{especie: volumen} de la última rueda de BYMA cerrada y archivada antes de hoy."""
+    d = os.path.join(out, "closes")
+    fs = [f for f in sorted(os.listdir(d)) if f[:-5] < TODAY.isoformat()] if os.path.isdir(d) else []
+    return {s: r[1] for s, r in ((rjson(out, "closes/" + fs[-1], {}) or {}).get("px") or {}).items() if len(r) > 1} if fs else {}
+
+
 def es_especie_d(sym, ced, mep):
     """La especie terminada en D es la de dólares de su base sólo si su precio cierra con el MEP (BBD es Bradesco en pesos, no la D de BB).
     Sin precios para comprobarlo, se acepta."""
@@ -899,9 +906,9 @@ def build_latest(out, q, extra):
     # petróleo: proxy diario = último WTI de FRED × variación de USO desde esa fecha (FRED sale con 2 a 3 ruedas de rezago)
     wti = rcsv(out, "hist/fred/DCOILWTICO.csv")
     uso = {r["date"]: float(r["c"]) for r in rcsv(out, "hist/us/USO.csv") if r.get("c")}
+    ud = sorted(uso)
     if wti and uso:
         d0, w0 = wti[-1]["date"], float(wti[-1]["v"])
-        ud = sorted(uso)
         base = [d_ for d_ in ud if d_ <= d0]
         if base and ud[-1] > d0:
             px_ = w0 * uso[ud[-1]] / uso[base[-1]]
@@ -910,6 +917,11 @@ def build_latest(out, q, extra):
     br = rcsv(out, "hist/fred/DCOILBRENTEU.csv")
     if br:
         put("BRENT", float(br[-1]["v"]), round((float(br[-1]["v"]) / float(br[-2]["v"]) - 1) * 100, 3) if len(br) > 1 else None, "USD", "FRED DCOILBRENTEU", br[-1]["date"])
+        # FRED publica el Brent con una semana de rezago: proxy con la variación de USO, como WTI_PROXY (MAC_20261223_2)
+        b_ = [d_ for d_ in ud if d_ <= br[-1]["date"]] if ud else []
+        if b_ and ud[-1] > br[-1]["date"]:
+            put("BRENT_PROXY", round(float(br[-1]["v"]) * uso[ud[-1]] / uso[b_[-1]], 2), round((uso[ud[-1]] / uso[ud[-2]] - 1) * 100, 3) if len(ud) > 1 else None, "USD",
+                "proxy: Brent de FRED del %s × variación de USO (petróleo de EE.UU.: no capta cambios de la brecha Brent-WTI)" % br[-1]["date"], ud[-1])
     # Argentina
     for k, v in mep_ccl(q).items():
         put(k, v["px"], None, "ARS", v["src"])
@@ -1283,7 +1295,7 @@ def main():
                     "Para plazos de liquidación se cuentan como no hábiles.")})
             hol = (rjson(out, "hist/feriados_ar.json", None) or [])
             hol = list(hol if isinstance(hol, list) else []) + list((rjson(out, "hist/no_laborables_ar.json", {}) or {}).get("dates") or [])
-            curves = source("ar_curves", arc.build, q, rcsv(out, "hist/bcra/cer.csv"), TODAY, tuple(hol) if isinstance(hol, list) else (), rcsv(out, "hist/bcra/a3500.csv"))
+            curves = source("ar_curves", arc.build, q, rcsv(out, "hist/bcra/cer.csv"), TODAY, tuple(hol) if isinstance(hol, list) else (), rcsv(out, "hist/bcra/a3500.csv"), vol_ultima_rueda(out))
             if curves:
                 curves["asof"] = STAMP
                 wjson(out, "quotes/ar_curves.json", curves)

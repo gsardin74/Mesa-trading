@@ -12,7 +12,7 @@ Cada tasa mensual sale de dos maneras: con meses de 30 días (tem, la cotizació
 Además del último precio, cada letra y cada Boncer lleva la tasa al punto medio entre compra y venta (_medio) y el ancho de la punta
 (punta_pct); punta_ancha marca las que pasan de 1%. La tasa publicada no cambia (AR_20261221_1). ref_carry elige con una regla fija la letra
 y el Boncer de referencia de carry_v5 (AR_20261223_1): la letra con pago final verificado, volumen de al menos ARS 1.000 M y punta de hasta
-1%, con el plazo más cercano a 4,5 meses; y el Boncer que cumple lo mismo con el vencimiento más cercano al de la letra (hasta 45 días).
+1%, con el plazo más cercano a 4,5 meses y siempre entre 3 y 6; y el Boncer que cumple lo mismo con el vencimiento más cercano al de la letra (hasta 45 días).
 
 dollar_linked: letras atadas al dólar mayorista (LELINK y duales D…, sin cupón). La tasa en dólares sale del punto medio contra el último A3500
 publicado y la devaluación implícita, de compararla con la curva de Lecaps al mismo plazo (interpolada, también a punto medio). deval_ref
@@ -27,7 +27,7 @@ import json
 import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REF_MESES, REF_VOL_MIN, REF_PUNTA_MAX, REF_CER_DIAS = 4.5, 1e9, 1.0, 45  # referencia de carry_v5, fijada el 2026-12-23 antes de su primera señal
+REF_MESES, REF_RANGO, REF_VOL_MIN, REF_PUNTA_MAX, REF_CER_DIAS = 4.5, (3.0, 6.0), 1e9, 1.0, 45  # referencia de carry_v5, fijada el 2026-12-23 antes de su primera señal
 MES = 365 / 12  # doceavo de año: convención de los insumos del carry (AR_20261209_1, aprobada por Gastón el 15-dic-2026)
 
 
@@ -85,21 +85,24 @@ def punta(r):
     return m, round((a - b) / m * 100, 3)
 
 
-def ref_carry(fijas, cers):
-    """Letra y Boncer de referencia de carry_v5 con criterio fijo. Devuelve también por qué quedó afuera cada especie."""
+def ref_carry(fijas, cers, vol_cierre=None):
+    """Letra y Boncer de referencia de carry_v5 con criterio fijo. Devuelve también por qué quedó afuera cada especie.
+    El volumen es el mayor entre el de la consulta y el de la última rueda cerrada (vol_cierre): con la rueda recién abierta el del día
+    no dice nada (el 23-dic a las 11:09 la referencia saltaba de T30A7 a S26F7 sólo por eso)."""
     fuera = {}
+    vol = lambda x: max(float(x.get("v") or 0), float((vol_cierre or {}).get(x["ticker"]) or 0))  # noqa: E731
 
     def apta(x):
-        mot = [m for m, malo in (("volumen menor a ARS 1.000 M", (x.get("v") or 0) < REF_VOL_MIN), ("sin las dos puntas", x.get("punta_pct") is None),
+        mot = [m for m, malo in (("volumen menor a ARS 1.000 M", vol(x) < REF_VOL_MIN), ("sin las dos puntas", x.get("punta_pct") is None),
                                  ("punta de más de 1%", (x.get("punta_pct") or 0) > REF_PUNTA_MAX),
                                  ("pago final sin verificar", x.get("redemption_status", "verificado") != "verificado")) if malo]
         if mot:
             fuera[x["ticker"]] = "; ".join(mot)
         return not mot
 
-    f = min((x for x in fijas if apta(x)), key=lambda x: (abs(x["meses_365_12"] - REF_MESES), -(x.get("v") or 0)), default=None)
-    c = min((x for x in cers if apta(x) and f and abs(x["days"] - f["days"]) <= REF_CER_DIAS), key=lambda x: (abs(x["days"] - f["days"]), -(x.get("v") or 0)), default=None)
-    return {"rule_version": "carry_v5", "cer_real_source": "punto_medio", "criterio": "plazo más cercano a 4,5 meses; ARS 1.000 M o más; punta de hasta 1%; pago final verificado",
+    f = min((x for x in fijas if apta(x) and REF_RANGO[0] <= x["meses_365_12"] <= REF_RANGO[1]), key=lambda x: (abs(x["meses_365_12"] - REF_MESES), -vol(x)), default=None)
+    c = min((x for x in cers if apta(x) and f and abs(x["days"] - f["days"]) <= REF_CER_DIAS), key=lambda x: (abs(x["days"] - f["days"]), -vol(x)), default=None)
+    return {"rule_version": "carry_v5", "cer_real_source": "punto_medio", "criterio": "plazo más cercano a 4,5 meses, entre 3 y 6; ARS 1.000 M o más en la última rueda cerrada o en la del día; punta de hasta 1%; pago final verificado",
             "fija": f and {k: f[k] for k in ("ticker", "maturity", "tem_medio_365_12", "tem_365_12", "meses_365_12", "punta_pct", "v")},
             "cer": c and {k: c[k] for k in ("ticker", "maturity", "tem_real_medio_365_12", "tem_real_365_12", "meses_365_12", "punta_pct", "v")}, "fuera": fuera}
 
@@ -151,7 +154,7 @@ def dollar_linked(q, fijas, a3500, settle, ref=None):
                                                                "con": [x["ticker"] for x in out if not x["punta_ancha"]]}}
 
 
-def build(quotes, cer_rows, today, holidays=(), a3500_rows=()):
+def build(quotes, cer_rows, today, holidays=(), a3500_rows=(), vol_cierre=None):
     master = json.load(open(os.path.join(HERE, "ar_instruments.json")))
     q = {}
     for k in ("ar_bonds", "ar_notes"):
@@ -237,7 +240,7 @@ def build(quotes, cer_rows, today, holidays=(), a3500_rows=()):
         out["breakevens"].append({"cer": c["ticker"], "fija": f["ticker"], "maturity_cer": c["maturity"], "maturity_fija": f["maturity"],
                                   "infl_breakeven_mensual": round((1 + f["tem"]) / (1 + c["tem_real"]) - 1, 6),
                                   "infl_breakeven_mensual_365_12": round((1 + f["tem_365_12"]) / (1 + c["tem_real_365_12"]) - 1, 6)})
-    out["ref_carry"] = ref_carry(out["pesos_fixed"], out["pesos_cer"])
+    out["ref_carry"] = ref_carry(out["pesos_fixed"], out["pesos_cer"], vol_cierre)
     out["dollar_linked"] = dollar_linked(q, out["pesos_fixed"], [r for r in a3500_rows or [] if r.get("v") not in (None, "")], settle, out["ref_carry"]["fija"])
     for k in ("hard_dollar", "pesos_fixed", "pesos_cer"):
         out[k].sort(key=lambda x: x["maturity"])
