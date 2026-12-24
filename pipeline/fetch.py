@@ -261,6 +261,14 @@ def usd_species(sym, symbols):
     return any(o != sym and o.startswith(pre) and len(o) in (len(sym) - 1, len(sym)) for o in symbols)
 
 
+def sumar_provisorias(base, amp):
+    """Suma las barras provisorias del universo ampliado a las del base cuando son de la misma rueda."""
+    if not amp or not amp.get("symbols") or (base and base.get("date") != amp.get("date")):
+        return base
+    s = sorted(set((base or {}).get("symbols") or []) | set(amp["symbols"]))
+    return {**(base or {"date": amp["date"], "nota": "barra de la rueda del día del respaldo stockanalysis; la completa siguiente la reemplaza por la oficial"}), "n": len(s), "symbols": s}
+
+
 def vol_ultima_rueda(out):
     """{especie: volumen} de la última rueda de BYMA cerrada y archivada antes de hoy."""
     d = os.path.join(out, "closes")
@@ -1147,6 +1155,8 @@ def main():
         global PROV_INFO
         PROV_INFO = {"date": spyq.get("session_date"), "n": len(prov), "symbols": sorted(prov),
                      "nota": "barra de la rueda del día con el cierre y el volumen; de Nasdaq: apertura = cierre anterior y máximo/mínimo = apertura/cierre (sin dato confiable); del respaldo stockanalysis: OHLC del día; la completa siguiente la reemplaza por la oficial"} if prov else None
+        ap_ = ((rjson(out, "hist/ampliado_meta.json", {}) or {}).get("_estado") or {}).get("provisorias")
+        PROV_INFO = sumar_provisorias(PROV_INFO, ap_)
         # BYMA OHLC (fijos + dinámicos por volumen)
         meta = {}
         ar_list = [("stocks", s) for s in uni["ar_stocks"]] + [("bonds", s) for s in uni["ar_bonds"]]

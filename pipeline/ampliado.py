@@ -57,6 +57,14 @@ def main():
     base = set(uni["us_etfs"]) | set(uni["us_stocks"])
     meta = F.rjson(a.out, "hist/ampliado_meta.json", {}) or {}
     ok, fallas, seguidas = 0, {}, 0
+    # con la rueda recién cerrada entra también la barra de hoy, marcada como provisoria igual que las del universo base: marca el NAV y
+    # avisa de las órdenes pendientes, sin fills ni salidas; la completa siguiente la confirma (BO_20261223_1)
+    cerrada, prov = None, []
+    try:
+        q = F.sa_quote("SPY", "etf")
+        cerrada = q.get("session_date") if q.get("session_closed") and q.get("session_date") == F.et_today() else None
+    except Exception as e:  # noqa: BLE001
+        print("sin estado de la rueda:", repr(e)[:120])
     for s in [x for x in uni.get("us_ampliado") or [] if x not in base]:
         if seguidas >= 5:
             fallas[s] = "omitida: la fuente no responde"
@@ -64,7 +72,7 @@ def main():
         f = "hist/us/%s.csv" % s
         viejas = F.rcsv(a.out, f)
         try:
-            rows = F.sa_hist(s, "stocks")
+            rows = F.sa_hist(s, "stocks", cerrada)
             seguidas = 0
         except Exception as e:  # noqa: BLE001
             seguidas += 1
@@ -76,6 +84,8 @@ def main():
             F.wcsv(a.out, f, F.merge_hist(viejas, rows, 2600), ["date", "o", "h", "l", "c", "v"])
             meta[s] = {"src": "stockanalysis.com", "ultima": rows[-1]["date"]}
             ok += 1
+            if cerrada and rows[-1]["date"] == cerrada:
+                prov.append(s)
         time.sleep(0.4)
     for s in uni.get("crypto_ampliado") or []:
         f = "hist/crypto/%s.csv" % s
@@ -89,7 +99,7 @@ def main():
         except Exception as e:  # noqa: BLE001
             fallas[s] = repr(e)[:160]
     F.wjson(a.out, "hist/us_dividends.json", dividendos(uni.get("dividendos_verificados"), F.rjson(a.out, "hist/us_dividends.json", {}), (F.rjson(a.out, "manifest.json", {}) or {}).get("chg_mismatch")))
-    F.wjson(a.out, "hist/ampliado_meta.json", meta | {"_estado": {"asof": F.STAMP, "ok": ok, "fallas": fallas}})
+    F.wjson(a.out, "hist/ampliado_meta.json", meta | {"_estado": {"asof": F.STAMP, "ok": ok, "fallas": fallas, "provisorias": {"date": cerrada, "symbols": prov} if prov else None}})
     print(json.dumps({"ok": ok, "fallas": len(fallas), "detalle": dict(list(fallas.items())[:5])}, ensure_ascii=False))
 
 
