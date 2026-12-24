@@ -261,6 +261,9 @@ assert [x["ticker"] for x in d["items"]] == ["D31M7", "D10Y7"] and d["deval_ref"
 assert C.interp([(1, 10), (3, 30)], 2) == (20, False) and C.interp([(1, 10), (3, 30)], 9) == (30, True)
 _z = [dict(ticker=a_, maturity="x", days=int(m_ * C.MES), meses_365_12=m_, v=v_, punta_pct=0.1, tem_medio_365_12=0.02, tem_365_12=0.02) for a_, m_, v_ in (("A", 2.1, 5e9), ("B", 4.2, 1e8), ("C", 5.2, 2e8))]
 assert C.ref_carry(_z, [])["fija"] is None and C.ref_carry(_z, [], {"B": 1.2e10, "C": 8e9})["fija"]["ticker"] == "B"  # rueda recién abierta: manda el volumen de la anterior
+assert F2.sumar_provisorias({"date": "2026-12-23", "n": 1, "symbols": ["SPY"]}, {"date": "2026-12-23", "symbols": ["RTX"]})["symbols"] == ["RTX", "SPY"]
+assert F2.sumar_provisorias({"date": "2026-12-23", "n": 1, "symbols": ["SPY"]}, {"date": "2026-12-22", "symbols": ["RTX"]})["n"] == 1 and F2.sumar_provisorias(None, None) is None
+assert F2.sumar_provisorias(None, {"date": "2026-12-23", "symbols": ["RTX"]})["date"] == "2026-12-23"
 k = X.calendario(_h); assert k["events"][0]["date"] == "2026-12-23" and not k["por_vencer"] and all(_dt.date.fromisoformat(e["date"]).weekday() < 5 for e in k["events"])
 assert X.calendario(_dt.date(2027, 11, 25))["por_vencer"]
 with _tf.TemporaryDirectory() as t_:
