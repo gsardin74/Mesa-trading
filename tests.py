@@ -699,9 +699,9 @@ barsAB = lambda c, days=("2026-12-21", "2026-12-22"), **kw: [dict({"date": d, "o
 itAB = {"SPYD": {"ccy": "USD", "source": "t", "closes": barsAB(12.83)}, "QQQD": {"ccy": "USD", "source": "t", "closes": barsAB(35.75)},
         "MSFTD": {"ccy": "USD", "source": "t", "closes": barsAB(16.1)}, "SPY.US": {"ccy": "USD", "source": "t", "closes": barsAB(728.0)}}
 ab1 = stepZ(dict(copy.deepcopy(seed), pending_orders=[nucleo("SPYD", 194, 12.83), nucleo("QQQD", 69, 35.75), msft]), itAB, "2026-12-22", rules=RU(False))["state"]
-assert "Índice amplio" not in ab1["exposures_pct"]["by_sector"] and ab1["exposures_pct"]["by_sector"].get("Technology"), ab1["exposures_pct"]["by_sector"]
+assert "Índice amplio" not in ab1["exposures_pct"]["by_sector"] and ab1["exposures_pct"]["by_sector"].get("Information Technology"), ab1["exposures_pct"]["by_sector"]
 ckAB = {r["name"]: r["status"] for r in run("check", "--state", w("sAB1.json", ab1), "--params", P, "--regime", "RISK-OFF")["limits"]}
-assert not any(k.startswith("sector:Índice") for k in ckAB) and ckAB["sector:Technology"] == "ok" and "breach" not in ckAB.values(), ckAB
+assert not any(k.startswith("sector:Índice") for k in ckAB) and ckAB["sector:Information Technology"] == "ok" and "breach" not in ckAB.values(), ckAB
 ideaAB = full({"id": "AB-IWMD", "instrument": "IWMD", "asset_class": "cedear", "ccy": "USD", "direction": "long", "sleeve": "tactical", "strategy_tag": "us_sector_rotation",
                "entry": {"type": "MKT", "price": 10.0}, "stop": 9.0, "targets": [12.0], "atr": 0.3, "horizon_days": 60, "broad_etf": True, "sector": "Índice amplio",
                "issuer": "iShares Russell 2000", "adv_usd": 1e6})
@@ -770,7 +770,7 @@ z = siz(stX, exp)
 assert z["ok"] and z["binding_constraint"] == "riesgo_objetivo" and 0.2 < z["risk_pct"] <= 0.2501, z
 llena = dict(stX, positions=[{"sleeve": "exploration", "instrument": "T%d" % i, "issuer": "T%d" % i, "risk_to_stop_usd": 5} for i in range(XP["max_positions"])])
 assert not siz(llena, exp)["ok"], "cupo de posiciones"
-tope = siz(dict(stX, positions=[{"sleeve": "exploration", "instrument": "T", "issuer": "T", "risk_to_stop_usd": 290}]), exp)
+tope = siz(dict(stX, positions=[{"sleeve": "exploration", "instrument": "T", "issuer": "T", "risk_to_stop_usd": XP["max_open_risk"] * 10000 - 10}]), exp)
 assert tope["binding_constraint"] == "riesgo_exploracion" and tope["risk_usd"] <= 10.01, tope
 assert not siz(dict(stX, positions=[{"sleeve": "exploration", "instrument": "KO.US", "issuer": "KO", "risk_to_stop_usd": 5}]), exp)["ok"], "un caso por emisor"
 assert not siz(dict(stX, breakers_active=["dd12_sin_nuevas_oportunisticas"]), exp)["ok"] and not siz(stX, exp, "CRISIS")["ok"]
@@ -867,3 +867,86 @@ assert _r["fija"]["ticker"] == "D" and _r["cer"]["ticker"] == "Y" and set(_r["fu
 print("AC ok: exploración %.2f%% del NAV por idea; hipótesis validadas sin capital; toque %.2fR contra cierre %.2fR; %d gemelos (percentil %.0f); SPY con dividendo %.3f%% contra %.3f%%"
       % (z["risk_pct"], e1["AB-Z"]["r"], e1["AB-Z"]["r_stop_cierre"], g1["n"], g1["percentil"], b3["nav"]["bench"]["spy_tr_cum_pct"], b3["nav"]["bench"]["spy_cum_pct"]))
 print("TODOS LOS TESTS OK (incl. AC)")
+
+# AD. motor 2.1: cupo de 30 con reserva para Argentina, máximo de NAV oficial, sector GICS, risk pro forma con país y moneda,
+# control UUP del dólar y corte de cupón de los hard-dollar
+us_pos = lambda i: {"sleeve": "exploration", "instrument": "U%d.US" % i, "issuer": "U%d" % i, "asset_class": "cfd", "risk_to_stop_usd": 20}
+ar_pos = lambda i: {"sleeve": "exploration", "instrument": "AR%d" % i, "issuer": "AR%d" % i, "asset_class": "stock_ar", "country": "AR", "risk_to_stop_usd": 20}
+expAR = dict(exp, id="AD-AR", instrument="METR", issuer="METR", asset_class="stock_ar", ccy="ARS", venue="Cocos", country="AR", margin_class=None, sector="Utilities (gas)",
+             targets=[115.0], stop=95.0, horizon_days=30, adv_usd=1e9, multiplier=1)
+st14 = dict(stX, cash_usd=9000, positions=[us_pos(i) for i in range(12)] + [ar_pos(i) for i in range(2)])
+assert siz(st14, exp)["ok"] and siz(st14, expAR)["ok"], "con 14 (12 de EE.UU. y 2 de Argentina) entran una de EE.UU. y una de Argentina"
+st22 = dict(st14, positions=[us_pos(i) for i in range(22)] + [ar_pos(i) for i in range(2)])
+r23 = siz(st22, exp)
+assert not r23["ok"] and [c for c in r23["checks"] if c["name"] == "cupo_exploracion_fuera_de_argentina" and not c["ok"]], "la 23 fuera de Argentina no entra"
+assert siz(st22, expAR)["ok"], "los 8 lugares de Argentina siguen libres"
+st30 = dict(st14, positions=[us_pos(i) for i in range(22)] + [ar_pos(i) for i in range(8)])
+assert not siz(st30, expAR)["ok"], "30 lugares en total"
+assert XP["max_positions"] == 30 and XP["reserva_ar"] == 8 and XP["max_open_risk"] == 0.075 and XP["max_notional"] == 0.9 and XP["risk_per_idea"] == 0.0025
+# máximo de NAV: una barra provisoria no lo sube; el re-marcado oficial del mismo día lo fija (CIOW_20261226_3)
+pk0 = stepB(dict(copy.deepcopy(seed), pending_orders=[dict(ordC, qty=300)]), pxC, "2026-12-22")["state"]
+base_pk = pk0["peak_nav"]
+pxP = lambda c, prov: {"SPYD": {"ccy": "USD", "source": "t", "closes": pxC["SPYD"]["closes"] + [dict({"date": "2026-12-23", "o": 13.5, "h": c, "l": 13.5, "c": c}, **({"provisional": True} if prov else {}))]}}
+pk1 = stepB(copy.deepcopy(pk0), pxP(14.5, True), "2026-12-23")
+assert pk1["state"]["nav_usd"] > base_pk and pk1["state"]["peak_nav"] == base_pk and pk1["state"]["dd_pct"] == 0 and pk1["nav"]["provisional"], (pk1["state"]["peak_nav"], base_pk)
+pk2 = stepB(pk1["state"], pxP(14.0, False), "2026-12-24")
+assert pk2["state"]["peak_nav"] == pk2["state"]["nav_usd"] < pk1["state"]["nav_usd"] and pk2["state"]["dd_pct"] == 0 and not pk2["nav"]["provisional"], pk2["state"]["peak_nav"]
+pk3 = stepB(pk2["state"], pxP(13.9, False), "2026-12-24")  # re-marcado del mismo día más bajo: el máximo es el de ese día, no el anterior
+assert pk3["state"]["peak_nav"] == pk3["state"]["nav_usd"] and pk3["state"]["dd_pct"] == 0, (pk3["state"]["peak_nav"], pk3["state"]["nav_usd"])
+mig = copy.deepcopy(pk0)
+mig["peak_nav"] = 10038.74
+mig["engine"].pop("peak_oficial", None)
+pkm = stepB(mig, pxC, "2026-12-22")
+assert pkm["state"]["peak_nav"] == max(10025.82, pkm["state"]["nav_usd"]) and any("peak_nav" in x for x in pkm["audit"]), (pkm["state"]["peak_nav"], pkm["audit"])
+# sector: textos libres al mismo sector GICS (CIO_20261225_2)
+pkS = stepB(dict(copy.deepcopy(seed), pending_orders=[dict(ordC, qty=1, sleeve="exploration", strategy_tag="us_mean_reversion", instrument="SPYD", sector="Healthcare (biotecnología)", stop=12.0, targets=[15.0], idea_id="AD-S1"),
+                                                      dict(ordC, qty=1, sleeve="exploration", strategy_tag="us_mean_reversion", instrument="SPYD", sector="Health Care (farmacéutica)", stop=12.0, targets=[15.0], idea_id="AD-S2")]), pxC, "2026-12-22")
+assert list(pkS["state"]["exposures_pct"]["by_sector"]) == ["Health Care"], pkS["state"]["exposures_pct"]["by_sector"]
+vieja2 = dict(stX, engine={"version": "2.0.1"}, exposures_pct={"by_sleeve": {"systematic": 50}, "by_sector": {"Health Care (farmacéutica)": 20.0, "Healthcare (biotecnología)": 12.0}})
+cs = siz(vieja2, dict(exp, sector="Health Care (diagnóstico)", issuer="DX", instrument="DX.US"))
+assert close(cs["caps_qty"]["sector"], 3.0, 1e-6), cs["caps_qty"]  # 35% − 32% = 3% del NAV = 300 USD a 100 USD
+assert any("GICS" in x for x in val(exp, sector="Consumo")["warnings"]) and not any("GICS" in x for x in val(exp, sector="Consumer Staples (bebidas)")["warnings"])
+# risk: ventana corta con aviso; pro forma de una orden en pesos con su moneda y su país (RSK_20261225_1)
+wcsv(os.path.join(rootY, "hist/us/CORTA.csv"), ["date", "c", "v"], [(d, c, 1e6) for d, c in zip(daysY[-120:], path_from(rs[-120:], 30.0))])
+yC = run("risk", "--state", w("stYC.json", dict(stY0, positions=[{"instrument": "CORTA.US", "asset_class": "cfd", "ccy": "USD", "direction": "long", "qty": 10, "notional_usd": 1000.0, "mv_usd": 0.0}])), "--data", rootY, "--params", P, "--asof", "2026-12-11")
+assert yC["libro"]["n_obs"] < 200 and yC["libro"]["ventana_corta_por"] == ["CORTA.US"] and any("80%" in x for x in yC["warnings"]), (yC["libro"], yC["warnings"])
+ordA = {"idea_id": "AD-A", "instrument": "TSTA", "asset_class": "stock_ar", "ccy": "ARS", "direction": "long", "qty": 50, "sleeve": "exploration"}
+yP = run("risk", "--state", w("stYP.json", dict(stY0, pending_orders=[ordA])), "--data", rootY, "--params", P, "--asof", "2026-12-11", "--proforma", w("pfYP.json", {"ordenes": [{"key": "TSTA", "weight": 0.15}]}))
+yQ = run("risk", "--state", w("stYQ.json", dict(stY0, positions=[{"instrument": "TSTA", "asset_class": "stock_ar", "ccy": "ARS", "direction": "long", "qty": 50, "mv_usd": 1500.0, "entry_px": 14000.0, "last_px": 14000.0}])), "--data", rootY, "--params", P, "--asof", "2026-12-11")
+s2P = [s_["pro_forma_pnl_pct"]["ordenes"] for s_ in yP["stress"] if s_["scenario"].startswith("2")][0]
+s2Q = [s_["pnl_pct"] for s_ in yQ["stress"] if s_["scenario"].startswith("2")][0]
+assert s2P == s2Q == -4.5 and yP["pro_forma"]["ordenes"]["var95_hist_pct"] == yQ["libro"]["var95_hist_pct"], (s2P, s2Q, yP["pro_forma"]["ordenes"], yQ["libro"])
+yP2 = run("risk", "--state", w("stYP2.json", stY0), "--data", rootY, "--params", P, "--asof", "2026-12-11", "--proforma", w("pfYP2.json", {"ordenes": [{"key": "TSTA", "weight": 0.15, "asset_class": "stock_ar", "ccy": "ARS", "country": "AR"}]}))
+assert [s_["pro_forma_pnl_pct"]["ordenes"] for s_ in yP2["stress"] if s_["scenario"].startswith("2")][0] == -4.5
+# regime: control UUP cuando el dólar amplio está viejo, sin cambiar el score (MAC_20261223_1)
+dU = mkregime("rgU", usd_chg=0.05)
+dUd = bdays("2025-11-03", "2026-12-04")
+wcsv(os.path.join(dU, "hist/fred/DTWEXBGS.csv"), ["date", "v"], [(d, 100.0 * (1.05 if d >= "2026-11-02" else 1.0)) for d in dUd])  # 7 días de rezago
+u0 = run("regime", "--data", dU, "--params", P, "--asof", "2026-12-11")
+dol0 = [c for c in u0["components"] if c["name"] == "dolar"][0]
+assert dol0["stale"] and "control_uup" not in dol0, dol0  # sin UUP en la capa: nada
+uD = bdays("2025-11-03", "2026-12-11")
+wcsv(os.path.join(dU, "hist/us/UUP.csv"), ["date", "c"], [(d, 28.0 * (0.98 if d >= "2026-10-01" else 1.0)) for d in uD])
+u1 = run("regime", "--data", dU, "--params", P, "--asof", "2026-12-11")
+dol1 = [c for c in u1["components"] if c["name"] == "dolar"][0]
+assert dol1["value"] == -1 and dol1["control_uup"]["valor_con_los_mismos_umbrales"] == 1 and u1["score"] == u0["score"] and any("UUP" in x for x in u1["notes"]), (dol1, u1["notes"])
+# corte de cupón de los hard-dollar: validate avisa y score marca (AR_20261225_1)
+cortes = {"AL35D": [{"ex": "2027-01-08", "pago": "2027-01-11", "cupon": 2.0625, "amort": 0.0}]}
+hd = full({"id": "AD-HD", "sleeve": "exploration", "strategy_tag": "ar_hd_duration", "instrument": "AL35D", "asset_class": "bond", "direction": "long", "ccy": "USD", "multiplier": 0.01,
+           "entry": {"type": "MKT", "price": 76.0}, "stop": 74.0, "targets": [79.0], "atr": 0.8, "created_at": "2026-12-25T15:00:00Z", "horizon_days": 20, "adv_usd": 1e7},
+          charter_version="1.13", prob_t1=0.45, stop_basis="toque")
+pxHD = {"asof": "2026-12-24", "mep": {"value": 1600}, "items": {"AL35D": {"ccy": "USD", "source": "t", "closes": [{"date": "2026-12-24", "c": 76.1}]}}, "cortes": cortes}
+vh = run("validate", "--idea", w("vh.json", hd), "--params", P, "--prices", w("pxhd.json", pxHD))
+assert vh["ok"] and vh["computed"]["cruza_corte"][0]["ex"] == "2027-01-08" and close(vh["computed"]["cruza_corte"][0]["caida_estimada_pct"], 2.71, 1e-2) and any("corte" in x for x in vh["warnings"]), vh
+vh2 = run("validate", "--idea", w("vh2.json", dict(hd, horizon_days=10)), "--params", P, "--prices", w("pxhd.json", pxHD))
+assert "cruza_corte" not in vh2["computed"] and not any("corte del" in x for x in vh2["warnings"])
+vhh = run("validate", "--idea", w("vhh.json", dict(hip, id="AD-HH", instrument="AL35D", entry={"type": "MKT", "price": 76.0}, stop=74.0, targets=[79.0], atr=0.8, created_at="2026-12-25", horizon_days=20)), "--params", P, "--prices", w("pxhd.json", pxHD))
+assert vhh["ok"] and vhh["computed"].get("cruza_corte"), vhh
+DC = os.path.join(W, "dcortes")
+wcsv(os.path.join(DC, "hist/ar/AL35D.csv"), ["date", "o", "h", "l", "c"], [(d, 76.0, 76.5, 75.5, 76.0 if d < "2027-01-08" else 74.0) for d in bdays("2026-09-01", "2027-01-15")])
+json.dump({"items": cortes}, open(os.path.join(DC, "hist/ar_cortes.json"), "w"))
+sc = run("score", "--ideas", w("schd.json", [dict(hd, created_at="2026-12-28T12:00:00Z")]), "--data", DC, "--params", P, "--asof", "2027-01-15")["scores"][0]
+assert sc["estado"] == "cerrada" and sc["cruza_corte"] == ["2027-01-08"] and sc["motivo"] == "stop", sc
+print("AD ok: cupo 30 con 8 para Argentina; máximo de NAV oficial %.2f con provisorio %.2f; sector GICS; pro forma AR %.1f%%; UUP %+d contra DTWEXBGS %+d; corte de AL35D %.2f%%"
+      % (pk2["state"]["peak_nav"], pk1["state"]["nav_usd"], s2P, dol1["control_uup"]["valor_con_los_mismos_umbrales"], dol1["value"], vh["computed"]["cruza_corte"][0]["caida_estimada_pct"]))
+print("TODOS LOS TESTS OK (incl. AD)")

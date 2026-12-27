@@ -1,5 +1,5 @@
 {
- "version": "1.4",
+ "version": "1.5",
  "initial_capital": 10000,
  "inception": "2026-12-07",
  "commission": {
@@ -452,7 +452,13 @@
   "cash_interest_usd": 5.5703,
   "b6040_ex_interest": 0.974655,
   "nota": "Semillas para estados anteriores al motor 1.6 (BO_20261208_2): interés del cash acreditado del 7 al 14-dic (cash × 3% × días / 365 sobre los saldos de nav/*) y 60/40 sin interés desde el cierre del 4-dic (SPY de nav/*). Sólo se usan si el estado no trae interest_cum_usd o bench.b6040x.",
-  "bench_base_date": "2026-12-04"
+  "bench_base_date": "2026-12-04",
+  "peak_nav_oficial": {
+   "reemplaza": 10038.74,
+   "value": 10025.82,
+   "date": "2026-12-24",
+   "nota": "CIOW_20261226_3: el máximo de NAV del estado (10.038,74) salió del NAV provisorio del BO del 24-dic; el oficial de ese día, re-marcado por el CIO el 25-dic con las barras oficiales, es 10.025,82 (nav/2026-12-24) y es el máximo oficial. Sólo se usa una vez, en el primer step 2.1 de un estado con peak_nav = reemplaza y sin engine.peak_oficial."
+  }
  },
  "bench_first_open": {
   "date": "2026-12-07",
@@ -582,14 +588,15 @@
  },
  "exploration": {
   "risk_per_idea": 0.0025,
-  "max_open_risk": 0.03,
-  "max_notional": 0.4,
-  "max_positions": 12,
+  "max_open_risk": 0.075,
+  "max_notional": 0.9,
+  "max_positions": 30,
+  "reserva_ar": 8,
   "max_weight": 0.08,
   "min_rr": 1.0,
   "cost_hurdle_mult": 2,
   "max_horizon_days": 60,
-  "fuente": "Modo exploración, pedido de Gastón del 23-dic-2026: más ideas y movimientos en paper con pérdida acotada (12 posiciones x 0,25% = 3% del NAV si todas tocan el stop)"
+  "fuente": "Modo exploración, pedido de Gastón del 23-dic-2026 (12 posiciones x 0,25% = 3%). Desde 2026-12-27 (CIO_20261225_3, aprobada por Gastón el 25-dic): 30 lugares con 0,25% por idea, 8 reservados para Argentina (country AR: las de otros países usan como máximo 22), riesgo abierto del cupo 7,5% y nocional 90% del NAV (topes calculados por el CIO para 30 posiciones; su confirmación sigue en CIOW_20261226_2)"
  },
  "breakout_vol_pctl_max": 0.8,
  "cfd_stock_max_days": 75
