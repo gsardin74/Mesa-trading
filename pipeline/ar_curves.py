@@ -51,6 +51,29 @@ def prev_business(d, n, holidays=()):
     return d
 
 
+def cortes(holidays=(), desde="2025-01-01", master=None):
+    """Cortes de cupón y amortización de los hard-dollar (AR_20261225_1). Por cada flujo del maestro: pago = fecha del flujo o el
+    hábil siguiente; ex = el hábil anterior al pago, la primera rueda en que el comprador ya no cobra (liquidación T+1; coincide
+    con las caídas de AL35D y AL30D del 8-ene-2026 y del 8-jul-2026). Mismas filas para la especie en pesos, D y C. Estimado:
+    los feriados de años anteriores al de hist/feriados_ar.json no se conocen."""
+    master = master or json.load(open(os.path.join(HERE, "ar_instruments.json")))
+    hol = set(holidays or ())
+    items = {}
+    for t, b in master["hard_dollar"].items():
+        rows = []
+        for f, c, a in b.get("flows") or []:
+            if f < desde:
+                continue
+            d = _d(f)
+            pago = d if (d.weekday() < 5 and d.isoformat() not in hol) else next_business(d, 1, hol)
+            rows.append({"ex": prev_business(pago, 1, hol).isoformat(), "pago": pago.isoformat(), "pago_teorico": f,
+                         "cupon": round(float(c), 6), "amort": round(float(a), 6)})
+        if rows:
+            for sym in (t, t + "D", t + "C"):
+                items[sym] = rows
+    return items
+
+
 def irr(flows, price, settle):
     """flows [(fecha, monto)] futuros; devuelve (tir efectiva anual, duración modificada, vida promedio)."""
     ts = [((f - settle).days / 365.0, c) for f, c in flows if f > settle]
@@ -182,7 +205,12 @@ def build(quotes, cer_rows, today, holidays=(), a3500_rows=(), vol_cierre=None):
         if y is None:
             out["warnings"].append("sin TIR para %s (precio %s)" % (sym, p))
             continue
-        out["hard_dollar"].append({"ticker": sym, "ley": b["ley"], "maturity": b["maturity"], "px": p, "v": r.get("v"),
+        prox = next(((f, c, a) for f, c, a in b["flows"] if _d(f) >= settle), None)
+        if prox:
+            pg = _d(prox[0]) if (_d(prox[0]).weekday() < 5 and prox[0] not in holidays) else next_business(_d(prox[0]), 1, holidays)
+            prox = {"pago": pg.isoformat(), "ex": prev_business(pg, 1, holidays).isoformat(), "cupon": float(prox[1]), "amort": float(prox[2]),
+                    "caida_estimada_pct": round((float(prox[1]) + float(prox[2])) / p * 100, 2)}
+        out["hard_dollar"].append({"ticker": sym, "ley": b["ley"], "maturity": b["maturity"], "px": p, "v": r.get("v"), "proximo_pago": prox,
                                    "tir": round(y, 5), "md": round(md, 3), "vida_promedio": round(life, 3),
                                    "residual": round(resid, 4), "paridad": round(p / resid, 4) if resid > 0 else None})
     # pesos: tasa fija

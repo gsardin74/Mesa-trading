@@ -234,7 +234,28 @@ def qc(out, hoy):
             if v in (0.0, 9999999.0) or r["o"] == r["h"] == r["l"] == r["c"]:
                 malos.append({"symbol": s + ".US", "value": v, "detalle": "%s: O=%s H=%s L=%s C=%s volumen %d" % (r["date"], r["o"], r["h"], r["l"], r["c"], v)})
     pone("barra_relleno_us", n, malos, "volumen 0 o 9.999.999, o rango nulo")
-    # 6. dividendos de las referencias: uno por trimestre
+    # 6. cierre de EE.UU. contra data912 /live/usa_stocks (BO_20261224_1): el cierre anterior implícito de data912
+    # (último / (1 + variación)) contra la barra de la rueda anterior a la última de SPY; la variación viene redondeada a 0,1%
+    d912 = {r.get("symbol"): r for r in (leer(out, "quotes/usa_stocks.json", {}) or {}).get("rows") or []}
+    spy = filas(out, "hist/us/SPY.csv")
+    ref = spy[-2]["date"] if len(spy) >= 2 else None
+    n, malos = 0, []
+    for f in sorted(os.listdir(dir_u)) if (ref and os.path.isdir(dir_u)) else []:
+        s, r9 = f[:-4], d912.get(f[:-4]) or {}
+        if not r9.get("c") or r9.get("pct_change") is None:
+            continue
+        h = {r["date"]: r for r in filas(out, "hist/us/" + f)[-5:]}
+        if ref not in h or not h[ref].get("c"):
+            continue
+        n += 1
+        prev9 = float(r9["c"]) / (1 + float(r9["pct_change"]) / 100)
+        dif = (float(h[ref]["c"]) / prev9 - 1) * 100
+        if abs(dif) > 0.5:
+            malos.append({"symbol": s + ".US", "value": round(dif, 2), "detalle": "%s: cierre %s contra %.4f implícito en data912 (último %s, variación %s%%)" % (ref, h[ref]["c"], prev9, r9["c"], r9["pct_change"])})
+    if n and len(malos) > n / 2:  # fechas no alineadas (p. ej. data912 ya en la rueda siguiente): un solo aviso
+        malos = [{"symbol": "todas", "value": len(malos), "detalle": "%d de %d difieren más de 0,5%%: data912 y hist/us no están en la misma rueda (%s); sin control hoy" % (len(malos), n, ref)}]
+    pone("cierre_us_segunda_fuente_pct", n, malos, 0.5)
+    # 7. dividendos de las referencias: uno por trimestre
     div = leer(out, "hist/us_dividends.json", {}) or {}
     malos = []
     for s in ("SPY", "QQQ"):
