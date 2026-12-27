@@ -1064,6 +1064,8 @@ def engine_prices(out, q, latest, uni):
     return {"asof": TODAY.isoformat(), "generated_at": STAMP, "mep": {"value": mep, "source": (latest["items"].get("MEP") or {}).get("src")},
             "mep_by_date": mep_by, "items": items,
             "dividends": {s_ + ".US": v for s_, v in (rjson(out, "hist/us_dividends.json", {}) or {}).items()},  # referencias con dividendos (motor 2.0)
+            "cortes": {s_: [x for x in v if (TODAY - dt.timedelta(days=30)).isoformat() <= x["ex"] <= (TODAY + dt.timedelta(days=400)).isoformat()]
+                       for s_, v in ((rjson(out, "hist/ar_cortes.json", {}) or {}).get("items") or {}).items() if s_ in items},  # validate avisa el corte (motor 2.1)
             "_doc": "Claves: BYMA con su símbolo (GGAL, AL30D, SPYD); EE.UU. con sufijo .US (SPY.US); cripto BTC/ETH/SOL. CEDEAR D derivado = ARS / MEP del día."}
 
 
@@ -1306,6 +1308,12 @@ def main():
             hol = (rjson(out, "hist/feriados_ar.json", None) or [])
             hol = list(hol if isinstance(hol, list) else []) + list((rjson(out, "hist/no_laborables_ar.json", {}) or {}).get("dates") or [])
             curves = source("ar_curves", arc.build, q, rcsv(out, "hist/bcra/cer.csv"), TODAY, tuple(hol) if isinstance(hol, list) else (), rcsv(out, "hist/bcra/a3500.csv"), vol_ultima_rueda(out))
+            ct = source("ar_cortes", arc.cortes, tuple(hol) if isinstance(hol, list) else ())
+            if ct:  # cortes de cupón de los hard-dollar (AR_20261225_1): validate avisa y score marca las ideas que los cruzan
+                wjson(out, "hist/ar_cortes.json", {"asof": STAMP, "items": ct, "nota": (
+                    "ex = primera rueda sin el pago (hábil anterior al pago; liquidación T+1); pago = fecha del flujo o el hábil siguiente; "
+                    "cupón y amortización en USD por 100 VN del maestro pipeline/ar_instruments.json. Estimado con hist/feriados_ar.json y "
+                    "hist/no_laborables_ar.json (los feriados de años anteriores no se conocen).")})
             if curves:
                 curves["asof"] = STAMP
                 wjson(out, "quotes/ar_curves.json", curves)
@@ -1415,8 +1423,26 @@ def main():
     if sq.get("session_closed") and sq.get("session_date") and ref_day and ref_day < sq["session_date"]:
         lagging.append({"key": "SPY.US", "date": ref_day, "ref": sq["session_date"]})  # historia de EE.UU. atrás de la última rueda cerrada
     stale = sorted(k for k, v in srcs.items() if v.get("ok") and str(v.get("ts", "")) < lim)
+    # fuentes con respaldo que fallan hace más de 72 h (BO_20261224_1): pasan a fuentes_degradadas_conocidas y salen de
+    # failed_sources, para que ahí aparezca sólo lo nuevo; sources sigue mostrando cada falla
+    caidas = sorted(set(k for k, v in srcs.items() if not v.get("ok")) | set(stale))
+    # semilla de la primera corrida con este registro: Nasdaq falla en todas las completas desde la del BO del 18-dic (BO_20261224_1)
+    desde_prev = prev_manifest.get("fallando_desde") or {k: "2026-12-18T23:09:00Z" for k in ("nasdaq", "nasdaq_quote:SPY", "nasdaq_quote:QQQ", "nasdaq_quote:IWM")}
+    fallando = {k: desde_prev.get(k) or STAMP for k in caidas}
+    lim72 = (NOW - dt.timedelta(hours=72)).isoformat().replace("+00:00", "Z")
+
+    def respaldo(k):
+        if k == "nasdaq":
+            return "stockanalysis.com (sa_hist y sa_quote)" if any(x.startswith("sa_") and v.get("ok") for x, v in srcs.items()) else None
+        if k.startswith("nasdaq_quote:"):
+            return "sa_quote:" + k.split(":", 1)[1] if (srcs.get("sa_quote:" + k.split(":", 1)[1]) or {}).get("ok") else None
+        return None
+    degr = {k: {"desde": fallando[k], "respaldo": respaldo(k), "error": (srcs.get(k) or {}).get("error")}
+            for k in caidas if respaldo(k) and fallando[k] <= lim72}
     wjson(out, "manifest.json", {"generated_at": STAMP, "mode": a.mode, "ok": ok, "failed": len(real) - ok,
-                                 "failed_sources": sorted(set(k for k, v in srcs.items() if not v.get("ok")) | set(stale)),
+                                 "failed_sources": [k for k in caidas if k not in degr],
+                                 "fuentes_degradadas_conocidas": degr,
+                                 "fallando_desde": fallando,
                                  "failed_this_run": sorted(k for k, v in real.items() if not v.get("ok")),
                                  "stale_sources": stale,
                                  "lagging": lagging,

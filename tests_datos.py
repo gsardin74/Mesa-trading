@@ -238,7 +238,7 @@ open(lg, "w").write(json.dumps(vig) + "\n")
 fc2 = estrategias_en(o13, ids13)["nucleo_bh_v1"]["forward_check"]
 assert not fc2["ok"] and fc2["datos_revisados"] == 0 and fc2["diferencias"], fc2
 # complementos del 23-dic (cola técnica): opciones, ADR, especie D, LELINK, calendario, control de calidad, puerta de reglas
-import datetime as _dt, importlib.util as _iu, json as _js, os as _os, tempfile as _tf
+import datetime as _dt, importlib.util as _iu, os as _os, tempfile as _tf
 _R = _os.path.dirname(_os.path.abspath(__file__))
 
 
@@ -277,5 +277,21 @@ import numpy as _np
 _g = _np.random.default_rng(3); _r = _g.normal(0.0004, 0.01, (1500, 1))
 assert G.ruido((_r > 0).astype(float), _r, [0.0])["pasa"] and not G.ruido(_np.ones((1500, 1)), _r, [0.0])["pasa"]
 assert G.cortar(["2024-12-22", "2024-12-23", "2026-12-22"]) == (["2024-12-22"], ["2024-12-23", "2026-12-22"])
-print("complementos ok: %d avisos de calidad en el caso armado; opciones, ADR, LELINK, calendario y puerta de reglas" % len(q_["avisos"]))
-print("capa de datos: 13 escenarios ok")
+# cortes de cupón de los hard-dollar (AR_20261225_1): las caídas de AL35D y AL30D del 8-ene y del 8-jul-2026
+_ct = C.cortes(("2026-07-09", "2026-07-10"))
+assert [x["ex"] for x in _ct["AL35D"] if "2026" <= x["ex"] < "2027-02"] == ["2026-01-08", "2026-07-08", "2027-01-08"] and _ct["AL35"] == _ct["AL35D"], _ct["AL35D"][:4]
+assert [x["amort"] for x in _ct["AL30D"] if x["ex"] == "2026-01-08"] == [8.0]
+# cierre de EE.UU. contra data912 (BO_20261224_1): el cierre anterior implícito de data912 contra la barra de la rueda anterior
+with _tf.TemporaryDirectory() as t2:
+    _os.makedirs(t2 + "/hist/us", exist_ok=True)
+    open(t2 + "/hist/us/SPY.csv", "w").write("date,o,h,l,c,v\n2026-12-21,700,701,699,700,9\n2026-12-22,707,708,706,707,9\n")
+    open(t2 + "/hist/us/MSFT.csv", "w").write("date,o,h,l,c,v\n2026-12-21,100,101,99,100,9\n2026-12-22,103,104,102,103,9\n")
+    X.escribir(t2, "quotes/usa_stocks.json", {"rows": [{"symbol": "SPY", "c": 707.0, "pct_change": 1.0}, {"symbol": "MSFT", "c": 103.0, "pct_change": 1.0}]})
+    q2 = X.qc(t2, _h)
+    assert [(a["symbol"], a["value"]) for a in q2["avisos"] if a["check"] == "cierre_us_segunda_fuente_pct"] == [("MSFT.US", -1.94)] and q2["resumen"]["cierre_us_segunda_fuente_pct"]["revisados"] == 2, q2
+# Nasdaq caído con respaldo hace más de 72 h: sale de failed_sources y pasa a fuentes_degradadas_conocidas (BO_20261224_1)
+F, o, c = run(dt.datetime(2026, 12, 22, 21, 45, tzinfo=U), "mudo")
+m = json.load(open(o + "/manifest.json"))
+assert "nasdaq" in m["fuentes_degradadas_conocidas"] and "nasdaq" not in m["failed_sources"] and m["fallando_desde"]["nasdaq"] == "2026-12-18T23:09:00Z", (m["failed_sources"], m.get("fuentes_degradadas_conocidas"))
+print("complementos ok: %d avisos de calidad en el caso armado; opciones, ADR, LELINK, calendario, puerta de reglas, cortes de cupón, cruce con data912 y fuentes degradadas" % len(q_["avisos"]))
+print("capa de datos: 16 escenarios ok")
