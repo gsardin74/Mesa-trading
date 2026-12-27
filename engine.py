@@ -47,6 +47,12 @@ al azar, CLAUDE_20261223_2) y score (puntúa ideas e hipótesis en lote); freno 
 (CLAUDE_20261223_1); financiación supuesta y ruteo de CFDs de acciones (EQ_20261216_2); SPY y 60/40 con dividendos (CIOW_20261219_2);
 carry_v5 (AR_20261216_2).
 Cambios 2.0.1 (2026-12-23): validate avisa cuando la condición de ruptura de un pilar une dos condiciones con "y" (EQ_20261223_1).
+Cambios 2.1.0 (2026-12-27): cupo de exploración de 30 lugares con 8 reservados para Argentina (las de otros países, hasta 22) y topes
+de 7,5% de riesgo y 90% de nocional en params 1.5 (CIO_20261225_3, aprobada por Gastón el 25-dic); el máximo de NAV sale sólo de NAV
+oficiales y el re-marcado con la barra oficial reemplaza el del día (CIOW_20261226_3); el sector del tope de 35% se lleva a los 11
+GICS (sector_gics o el nombre antes del paréntesis; CIO_20261225_2); risk avisa la ventana corta y el pro forma toma moneda, clase y
+país de cada ítem o de su orden (RSK_20261225_1); validate avisa el corte de cupón de los hard-dollar y score lo marca (cruza_corte;
+AR_20261225_1); regime suma UUP como control cruzado del dólar cuando DTWEXBGS está viejo, sin cambiar el score (MAC_20261223_1).
 
 Convenciones:
   qty en unidades del instrumento; valor = qty * px * multiplier (bonos y letras cotizan por 100 VN -> multiplier 0.01;
@@ -56,7 +62,7 @@ Convenciones:
 import argparse, csv, json, math, os, copy, re
 import datetime as dt
 
-ENGINE_VERSION = "2.0.1"
+ENGINE_VERSION = "2.1.0"
 DERIV = {"cfd", "fx_cfd"}
 EPS = 1e-9
 AR_CLASSES = {"stock_ar", "bond", "on", "letra"}  # riesgo Argentina por instrumento (charter sección 5), no por venue
@@ -74,6 +80,30 @@ def country_of(o):
     if ac in AR_CLASSES or (ac == "option" and o.get("venue") in AR_VENUES):
         return "AR"
     return "GLOBAL"
+
+
+GICS = ("Energy", "Materials", "Industrials", "Consumer Discretionary", "Consumer Staples", "Health Care", "Financials",
+        "Information Technology", "Communication Services", "Utilities", "Real Estate")
+_GICS_ALIAS = {"energy": 0, "energía": 0, "energia": 0, "materials": 1, "materiales": 1, "basic materials": 1, "industrials": 2, "industriales": 2,
+               "industria": 2, "consumer discretionary": 3, "consumo discrecional": 3, "consumer cyclical": 3, "consumer staples": 4,
+               "consumo básico": 4, "consumo basico": 4, "consumo masivo": 4, "consumer defensive": 4, "health care": 5, "healthcare": 5,
+               "salud": 5, "financials": 6, "financial services": 6, "finanzas": 6, "financiero": 6, "financieras": 6, "bancos": 6,
+               "information technology": 7, "technology": 7, "tecnología": 7, "tecnologia": 7, "communication services": 8,
+               "comunicaciones": 8, "telecomunicaciones": 8, "servicios de comunicación": 8, "utilities": 9, "servicios públicos": 9,
+               "servicios publicos": 9, "real estate": 10, "inmobiliario": 10, "bienes raíces": 10}
+
+
+def sector_key(o):
+    """Sector para el tope de 35% (charter sección 5; CIO_20261225_2): sector_gics si viene; si no, el texto libre de sector
+    llevado a uno de los 11 sectores GICS por su nombre antes del paréntesis ("Healthcare (biotecnología)" -> Health Care).
+    Lo que no se reconoce queda con su texto (p. ej. soberanos)."""
+    if o.get("sector_gics"):
+        return o["sector_gics"]
+    s = o.get("sector")
+    if not s:
+        return "s/d"
+    k = str(s).split("(")[0].strip().lower()
+    return GICS[_GICS_ALIAS[k]] if k in _GICS_ALIAS else s
 
 
 # ---------------- utilidades ----------------
@@ -202,6 +232,7 @@ class Prices:
         self.rules = d.get("rules")  # estado de las reglas (capa de datos): lo usa CP-1 para los rangos de sleeves
         self.mep_by_date = d.get("mep_by_date", {})
         self.asof = d.get("asof")
+        self.cortes = d.get("cortes") or {}  # cortes de cupón y amortización de los hard-dollar (capa de datos, hist/ar_cortes.json)
 
     def mep_for(self, day):
         return self.mep_by_date.get(str(day), self.mep)
@@ -856,11 +887,13 @@ def mark_and_metrics(st, p, px, asof, out, nav_day=None):
     reg = p.regime(st.get("regime"))
     expo = {"by_sleeve": {}, "by_issuer": {}, "by_sector": {}, "by_country": {}, "by_asset_class": {}, "by_ccy": {}, "by_venue": {}}
     mv_sum, gross, net, open_risk, crypto, opt_prem, margin = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
-    live = []
+    live, prov_used = [], []
     for pos in st["positions"]:
         if pos.get("closed"):
             continue
         d, c, src = px.last(pos["instrument"], pos)
+        if c is not None and d in px.prov(pos["instrument"], pos):
+            prov_used.append(pos["instrument"])
         if c is not None:
             pos["last_px"], pos["last_date"], pos["px_source"] = c, str(d), src
             if (nav_day - d).days > 4:
@@ -900,7 +933,7 @@ def mark_and_metrics(st, p, px, asof, out, nav_day=None):
             opt_prem += notional
         country = country_of(pos)
         for key, val in (("by_sleeve", pos.get("sleeve") or "otro"), ("by_issuer", None if core else (pos.get("issuer") or pos["instrument"])),
-                         ("by_sector", None if (core or pos.get("broad_etf")) else (pos.get("sector") or "s/d")), ("by_country", country),
+                         ("by_sector", None if (core or pos.get("broad_etf")) else sector_key(pos)), ("by_country", country),
                          ("by_asset_class", pos["asset_class"]), ("by_ccy", pos["ccy"]), ("by_venue", pos.get("venue") or "s/d")):
             if val is None:
                 continue  # el núcleo queda fuera de la concentración por emisor / ETF amplio, y un ETF amplio no es un sector: lo limita su tope de 35% (charter sección 5)
@@ -911,8 +944,32 @@ def mark_and_metrics(st, p, px, asof, out, nav_day=None):
     pct = lambda x: rnd(x / nav * 100, 2) if nav else None
     st["nav_usd"] = rnd(nav)
     st["cash_usd"] = round(st["cash_usd"], 6)
-    st["peak_nav"] = rnd(max(st.get("peak_nav") or nav, nav))
-    st["dd_pct"] = rnd((nav / st["peak_nav"] - 1) * 100, 2)
+    # máximo de NAV sólo con NAV oficiales (CIOW_20261226_3): un NAV marcado con alguna barra provisoria no sube el máximo, y el
+    # re-marcado del mismo día con la barra oficial reemplaza el valor de ese día. engine.peak_oficial = {prev, date, nav}:
+    # prev es el máximo oficial antes de date. Los breakers y la mitad de riesgo de la exploración se miden contra este máximo.
+    e_ = st.setdefault("engine", {})
+    po = e_.get("peak_oficial")
+    if not po:
+        pk0 = st.get("peak_nav") or nav
+        sd = (p.d.get("seeds") or {}).get("peak_nav_oficial") or {}
+        if sd.get("reemplaza") is not None and abs(float(pk0) - float(sd["reemplaza"])) < 0.01:
+            pk0 = float(sd["value"])
+            out["audit"].append("peak_nav: %s salía de un NAV provisorio; máximo oficial %s (%s, seeds.peak_nav_oficial)" % (sd["reemplaza"], sd["value"], sd.get("date")))
+        po = {"prev": float(pk0), "date": None, "nav": float(pk0)}
+    if not prov_used:
+        if po["date"] is None or nav_day > D(po["date"]):
+            po = {"prev": max(po["prev"], po["nav"]), "date": str(nav_day), "nav": nav}
+        elif nav_day == D(po["date"]):
+            po["nav"] = nav
+    e_["peak_oficial"] = {"prev": rnd(po["prev"], 4), "date": po["date"], "nav": rnd(po["nav"], 4)}
+    st["peak_nav"] = rnd(max(po["prev"], po["nav"]))
+    st["dd_pct"] = rnd(min(0.0, (nav / st["peak_nav"] - 1) * 100), 2)
+    st["nav_provisorio"] = bool(prov_used)
+    if prov_used:
+        st["nav_provisorio_por"] = sorted(set(prov_used))
+        out["warnings"].append("NAV con barra provisoria (%s): no sube el máximo de NAV; lo fija el re-marcado con la barra oficial" % ", ".join(sorted(set(prov_used))[:6]))
+    else:
+        st.pop("nav_provisorio_por", None)
     init = float(p.d.get("initial_capital", 10000))
     st["pnl_total_usd"] = rnd(nav - init)
     st["pnl_total_pct"] = rnd((nav / init - 1) * 100, 2)
@@ -938,6 +995,7 @@ def mark_and_metrics(st, p, px, asof, out, nav_day=None):
     if cfg_x:
         rx = sum(x.get("risk_to_stop_usd") or 0.0 for x in xs)
         sl["exploration"] = {"pct": pct(expo["by_sleeve"].get("exploration", 0.0)), "range": [0, cfg_x["max_notional"] * 100], "posiciones": len(xs), "max_posiciones": cfg_x["max_positions"],
+                             "posiciones_ar": sum(1 for x in xs if country_of(x) == "AR"), "reserva_ar": cfg_x.get("reserva_ar", 0),
                              "riesgo_abierto_pct": pct(rx), "max_riesgo_pct": cfg_x["max_open_risk"] * 100, "nota": "cupo de exploración: ideas chicas para juntar evidencia"}
     st["sleeves"] = sl
     st["gross_cap_pct"] = reg["gross"]
@@ -1005,7 +1063,7 @@ def mark_and_metrics(st, p, px, asof, out, nav_day=None):
     out["nav"] = {"date": str(nav_day), "nav_usd": rnd(nav), "cash_usd": rnd(st["cash_usd"]), "pnl_day_usd": rnd(pnl_day),
                   "pnl_day_pct": rnd(pnl_day / (nav - pnl_day) * 100, 3) if nav - pnl_day else None,
                   "pnl_cum_pct": st["pnl_total_pct"], "financing_cum_usd": rnd(fcum), "interest_cum_usd": rnd(icum), "nav_ex_interes_usd": rnd(nav - icum),
-                  "pnl_cum_ex_interes_pct": st["pnl_total_ex_interes_pct"], "peak_nav": st["peak_nav"], "dd_pct": st["dd_pct"],
+                  "pnl_cum_ex_interes_pct": st["pnl_total_ex_interes_pct"], "peak_nav": st["peak_nav"], "dd_pct": st["dd_pct"], "provisional": st["nav_provisorio"],
                   "gross_pct": st["gross_pct"], "net_pct": st["net_pct"], "open_risk_pct": st["open_risk_pct"],
                   "by_sleeve": {k: v["pct"] for k, v in sl.items()}, "bench": bench, "regime": st.get("regime"),
                   "engine_version": ENGINE_VERSION}
@@ -1085,6 +1143,35 @@ def chequeos_20(p, idea, E, W, C):
             (W if hip else E).append("ruptura alcista con volatilidad alta (percentil %.2f > %.2f): no se compra; registrala como hipótesis (charter sección 15)" % (float(vp), lim))
 
 
+def aviso_corte(idea, cortes, W, C, mep=None):
+    """Bonos hard-dollar (AR_20261225_1): cotizan sucios y el día del corte el precio cae por el cupón y la amortización.
+    Avisa si el horizonte cruza un corte (primera rueda sin el pago) y lo deja en computed.cruza_corte. No cambia niveles ni el ok."""
+    lst = (cortes or {}).get(idea.get("instrument")) or []
+    if not lst:
+        return
+    ini = D(str(idea.get("decision_date") or idea.get("created_at") or dt.date.today())[:10])
+    try:
+        fin = D(idea["horizon_until"]) if idea.get("horizon_until") else ini + dt.timedelta(days=int(idea.get("horizon_days") or 0))
+    except (TypeError, ValueError):
+        return
+    hits = [x for x in lst if ini < D(x["ex"]) <= fin]
+    if not hits:
+        return
+    try:
+        px = float((idea.get("entry") or {}).get("price") or idea.get("ref_px"))
+    except (TypeError, ValueError):
+        px = None
+    k = float(mep) if (idea.get("ccy") == "ARS" and mep) else 1.0 if idea.get("ccy", "USD") == "USD" else None
+    C["cruza_corte"] = []
+    for h in hits:
+        pago = float(h.get("cupon") or 0) + float(h.get("amort") or 0)
+        pct = pago * k / px * 100 if (px and k) else None
+        C["cruza_corte"].append({"ex": h["ex"], "pago": h.get("pago"), "cupon": h.get("cupon"), "amort": h.get("amort"), "caida_estimada_pct": rnd(pct, 2) if pct is not None else None})
+        W.append("el horizonte cruza el corte del %s (primera rueda sin el pago del %s: cupón %s y amortización %s por 100 VN%s): ese día el precio cae por el pago, "
+                 "no por el mercado; un stop o un T1 cerca de ese salto se tocan sin movimiento real" % (
+                     h["ex"], h.get("pago"), h.get("cupon"), h.get("amort"), ", ≈ %.1f%% del precio" % pct if pct is not None else ""))
+
+
 def validate_hipotesis(p, idea, prices=None):
     """Hipótesis sin capital (charter sección 6): pocos campos, pero con niveles que se puedan puntuar después sin discusión."""
     E, W, C = [], [], {}
@@ -1120,6 +1207,7 @@ def validate_hipotesis(p, idea, prices=None):
             C.update(last_px=last, last_date=str(d), entry_vs_last_pct=rnd((px / last - 1) * 100, 2))
             if abs(px / last - 1) > 0.30:
                 E.append("entrada %.4f a %.0f%% del último precio %.4f: probable error de unidades o especie" % (px, (px / last - 1) * 100, last))
+        aviso_corte(idea, prices.cortes, W, C, prices.mep)
     if not g("data_refs"):
         W.append("faltan data_refs")
     return {"ok": not E, "errors": E, "warnings": W, "computed": C}
@@ -1219,6 +1307,8 @@ def validate_idea(p, idea, prices=None):
         W.append("opciones BYMA: multiplier esperado 100 (es %s)" % m)
     if ac in DERIV and not g("margin_class"):
         W.append("CFD sin margin_class")
+    if g("sector") and not g("broad_etf") and not g("sector_gics") and sector_key(idea) not in GICS and country_of(idea) != "AR":
+        W.append("sector '%s' no se reconoce como uno de los 11 GICS: agregá sector_gics para que sume en el tope de 35%% con los demás" % g("sector"))
     fe = p.financing_entry(venue, g("margin_class"), g("instrument")) if ac in DERIV else None
     if fe is not None and not fe.get("verificado"):
         W.append("financiación de %s en %s sin verificar en la cuenta: el costo supone %.2f%% anual" % (g("margin_class") or ac, venue, p.financing_rate(venue, g("direction", "long"), g("margin_class"), g("instrument")) * 100))
@@ -1255,6 +1345,7 @@ def validate_idea(p, idea, prices=None):
                 E.append("el stop ya está superado por el último precio %.4f" % last)
         else:
             W.append("sin precio de referencia para %s" % g("instrument"))
+        aviso_corte(idea, prices.cortes, W, C, prices.mep)
     if not g("charter_version"):
         W.append("falta charter_version")
     if not g("data_refs"):
@@ -1442,7 +1533,7 @@ def cmd_size(a):
         o_not = float(o["qty"]) * o_px * float(o.get("multiplier", 1)) * o_fx
         o_pct = o_not / nav * 100
         o_core = o.get("sleeve") == "systematic"
-        for key, val in (("by_issuer", None if o_core else (o.get("issuer") or o["instrument"])), ("by_sector", None if (o_core or o.get("broad_etf")) else (o.get("sector") or "s/d")),
+        for key, val in (("by_issuer", None if o_core else (o.get("issuer") or o["instrument"])), ("by_sector", None if (o_core or o.get("broad_etf")) else sector_key(o)),
                          ("by_country", country_of(o)), ("by_sleeve", o.get("sleeve") or "otro")):
             if val is None:
                 continue
@@ -1463,8 +1554,15 @@ def cmd_size(a):
     issuer = idea.get("issuer") or idea["instrument"]
     lim_iss = L["max_broad_etf"] if idea.get("broad_etf") else L["max_issuer"]
     caps["emisor"] = max(0.0, lim_iss * nav - (ex.get("by_issuer", {}).get(issuer, 0) or 0) / 100.0 * nav) / unit
-    if idea.get("sector") and not idea.get("broad_etf") and sleeve != "systematic":
-        caps["sector"] = max(0.0, L["max_sector"] * nav - (ex.get("by_sector", {}).get(idea["sector"], 0) or 0) / 100.0 * nav) / unit
+    if (idea.get("sector") or idea.get("sector_gics")) and not idea.get("broad_etf") and sleeve != "systematic":
+        sk = sector_key(idea)
+        prev_sec = ex.get("by_sector", {})
+        if _version((st.get("engine") or {}).get("version")) < (2, 1):  # estados anteriores a 2.1: sector con texto libre, se agrupa acá
+            prev_sec = {}
+            for k_, v_ in (ex.get("by_sector") or {}).items():
+                kk = sector_key({"sector": k_}) if k_ != "s/d" else k_
+                prev_sec[kk] = prev_sec.get(kk, 0) + (v_ or 0)
+        caps["sector"] = max(0.0, L["max_sector"] * nav - (prev_sec.get(sk, 0) or 0) / 100.0 * nav) / unit
     country = country_of(idea)
     if country == "AR":
         caps["riesgo_argentina"] = max(0.0, L["max_country_ar"] * nav - (ex.get("by_country", {}).get("AR", 0) or 0) / 100.0 * nav) / unit
@@ -1484,6 +1582,11 @@ def cmd_size(a):
         caps["peso_exploracion"] = XP["max_weight"] * nav / unit
         caps["riesgo_exploracion"] = max(0.0, XP["max_open_risk"] * nav - rx) / risk_unit
         chk("cupo_exploracion", len(vivas) + len(pend), "menos de %s abiertas o pendientes" % XP["max_positions"], len(vivas) + len(pend) < XP["max_positions"])
+        res_ar = int(XP.get("reserva_ar") or 0)
+        if res_ar and country != "AR":  # lugares reservados para Argentina (CIO_20261225_3): las de otros países usan hasta max - reserva
+            no_ar = sum(1 for x in vivas + pend if country_of(x) != "AR")
+            chk("cupo_exploracion_fuera_de_argentina", no_ar, "menos de %s fuera de Argentina (%s lugares reservados para Argentina)" % (XP["max_positions"] - res_ar, res_ar),
+                no_ar < XP["max_positions"] - res_ar)
         mismos = [x.get("issuer") or x["instrument"] for x in vivas + pend]
         chk("exploracion_un_caso_por_emisor", issuer, "sin otra exploración del mismo emisor", issuer not in mismos)
         chk("exploracion_sin_crisis", reg_name, "en CRISIS sólo ventas o coberturas", reg_name != "CRISIS" or s < 0)
@@ -1552,6 +1655,8 @@ def cmd_check(a):
         row("exploracion_nocional_pct", x_.get("pct"), p.d["exploration"]["max_notional"] * 100)
         row("exploracion_riesgo_abierto_pct", x_.get("riesgo_abierto_pct"), p.d["exploration"]["max_open_risk"] * 100)
         row("exploracion_posiciones", x_.get("posiciones"), p.d["exploration"]["max_positions"])
+        if p.d["exploration"].get("reserva_ar") and x_.get("posiciones_ar") is not None:
+            row("exploracion_posiciones_fuera_de_argentina", (x_.get("posiciones") or 0) - x_["posiciones_ar"], p.d["exploration"]["max_positions"] - p.d["exploration"]["reserva_ar"])
     broad = {x.get("issuer") or x["instrument"] for x in st.get("positions", []) if x.get("broad_etf") and x.get("sleeve") != "systematic"}
     for k, v in (ex.get("by_issuer") or {}).items():
         row("emisor:" + k, v, (L["max_broad_etf"] if k in broad else L["max_issuer"]) * 100)
@@ -1892,6 +1997,20 @@ def regime_score(data, asof, cfg):
             c["stale"] = c["age_days"] > stale_days
             if c["stale"]:
                 notes.append("dato viejo en %s: %s (%d días, más de %d)" % (c["name"], dd, c["age_days"], stale_days))
+    for c in comps:  # control cruzado del dólar con UUP (MAC_20261223_1): informa, no cambia el valor ni el score
+        if c["name"] == "dolar" and c.get("stale"):
+            uu = [x for x in _csv_series(os.path.join(data, "hist/us/UUP.csv")) if x[0] <= asof]
+            if uu:
+                d1, v1 = uu[-1]
+                _, vb = _on_or_before(uu, str(D(d1) - dt.timedelta(days=cfg["dollar_lookback_days"])))
+                if vb:
+                    ch = (v1 / vb - 1) * 100
+                    vu = 1 if ch < 0 else -1 if ch > cfg["usd_off_pct"] else 0
+                    c["control_uup"] = {"chg_pct": rnd(ch, 2), "date": d1, "valor_con_los_mismos_umbrales": vu,
+                                        "nota": "UUP.US (índice DXY, otra canasta que DTWEXBGS): sólo control; el score usa DTWEXBGS"}
+                    if vu != c["value"]:
+                        notes.append("dólar: DTWEXBGS del %s da %+d y UUP al %s daría %+d (%.2f%% en %d días); el score sigue con DTWEXBGS" % (
+                            c["data"].get("date"), c["value"], d1, vu, ch, cfg["dollar_lookback_days"]))
     if len(comps) < 6:
         notes.append("faltan componentes: %s" % ", ".join(sorted({"tendencia_spy", "tendencia_eem", "credito", "volatilidad", "tasas", "dolar"} - {c["name"] for c in comps})))
     return {"score": score, "raw": raw, "components": comps,
@@ -2023,10 +2142,25 @@ def cmd_risk(a):
         key = pos.get("proxy") or pos["instrument"]
         w = sgn(pos.get("direction")) * float(pos.get("notional_usd") or abs(pos.get("mv_usd") or 0)) / nav
         expo.append((key, w, pos))
+    # pro forma (RSK_20261225_1): cada ítem puede traer asset_class, ccy y country; si no los trae, se toman de la orden pendiente
+    # o la posición del estado con la misma clave. Con eso la serie en pesos se convierte con el MEP y el stress aplica el shock del país.
+    ref = {}
+    for o in st.get("pending_orders", []) + [x for x in st.get("positions", []) if not x.get("closed")]:
+        ref.setdefault(o.get("proxy") or o.get("instrument"), o)
+    pro_pos = {}
+    for v in pro.values():
+        for x in v:
+            r0 = ref.get(x["key"]) or {}
+            q = {f: x.get(f) if x.get(f) is not None else r0.get(f) for f in ("asset_class", "ccy", "country")}
+            q["instrument"] = r0.get("instrument") or x["key"]
+            if not (x.get("asset_class") or r0) and not str(x["key"]).endswith(".US") and not _es_cripto(a.data, x["key"]):
+                warns.append("pro forma: %s sin asset_class, ccy ni country (ni orden o posición con esa clave): serie tal cual y sin shock de país" % x["key"])
+            pro_pos[x["key"]] = {k: v_ for k, v_ in q.items() if v_ is not None}
     unders = {pos["instrument"][:-1] + ".US" for _, _, pos in expo if pos.get("asset_class") == "cedear" and str(pos["instrument"]).endswith("D")}
     keys = sorted({k for k, _, _ in expo} | set(cfg["factors"].values()) | {x["key"] for v in pro.values() for x in v} |
                   {"SPY.US", "QQQ.US", "GLD.US", "BTC"} | unders)
-    ccy = {k: (pos.get("ccy") if pos else None) for k, _, pos in expo}
+    ccy = {k: q.get("ccy") for k, q in pro_pos.items()}
+    ccy.update({k: (pos.get("ccy") if pos else None) for k, _, pos in expo})
     sers = {k: {d: v for d, v in _price_series(a.data, k, ccy.get(k)).items() if d <= asof} for k in keys}
     miss = [k for k in keys if len(sers[k]) < 30]
     if miss:
@@ -2044,10 +2178,21 @@ def cmd_risk(a):
     res = {"engine_version": ENGINE_VERSION, "asof": asof, "nav_usd": nav, "metodo": cfg["metodo"], "warnings": warns}
     ws = [(k, w) for k, w, _ in expo if k in sers]
     res["libro"] = risk_metrics(ws, sers, cfg) if ws else {"n_obs": 0, "nota": "libro sin posiciones con historia: riesgo 0"}
+
+    def ventana(m, ws_, nombre):  # historia común corta (RSK_20261225_1): avisa y dice qué claves la acortan
+        n_ = m.get("n_obs") or 0
+        if ws_ and n_ < 0.8 * cfg["window"]:
+            lim = str(D(asof) - dt.timedelta(days=int(cfg["window"] * 1.45)))  # inicio aproximado de una ventana completa
+            ini = {k: min(sers[k]) for k, _ in ws_ if sers.get(k)}
+            culpa = sorted([k for k, d0 in ini.items() if d0 > lim], key=lambda k: (ini[k], k), reverse=True)
+            warns.append("%s: %d observaciones comunes de %d pedidas (menos del 80%%); acortan la ventana: %s" % (nombre, n_, cfg["window"], ", ".join(culpa[:12]) or "s/d"))
+            m["ventana_corta_por"] = culpa
+    ventana(res["libro"], ws, "libro")
     res["pro_forma"] = {}
     for name, items in pro.items():
         ws2 = ws + [(x["key"], float(x["weight"])) for x in items if x["key"] in sers]
         res["pro_forma"][name] = risk_metrics(ws2, sers, cfg)
+        ventana(res["pro_forma"][name], ws2, "pro forma '%s'" % name)
     # capacidad del núcleo: nocional compatible con el VaR del límite para la canasta SPY/QQQ 50/50
     core = [x for x in (cfg.get("nucleo") or []) if x in sers]
     if core:
@@ -2086,7 +2231,7 @@ def cmd_risk(a):
                 warns.append("stress '%s': sin shock para %s (0)" % (sc["name"], k))
                 sh = 0.0
             rows.append({"instrument": (pos or {}).get("instrument", k), "peso_pct": rnd(w * 100, 2), "shock_pct": rnd(sh, 2)})
-        pf = {name: rnd(sum(float(x["weight"]) * (shock_of(x["key"], None, sc["shocks"]) or 0) for x in items) +
+        pf = {name: rnd(sum(float(x["weight"]) * (shock_of(x["key"], pro_pos.get(x["key"]), sc["shocks"]) or 0) for x in items) +
                         sum(r_["peso_pct"] * r_["shock_pct"] for r_ in rows) / 100, 3) for name, items in pro.items()}
         res["stress"].append({"scenario": sc["name"], "pnl_pct": rnd(sum(r_["peso_pct"] * r_["shock_pct"] for r_ in rows) / 100, 3),
                               "pro_forma_pnl_pct": pf, "posiciones": rows, "supuesto": sc.get("supuesto")})
@@ -2338,7 +2483,27 @@ def toco_t1(idea, path, entrada):
     return None
 
 
+def _cortes(data, cache):
+    if "__cortes__" not in cache:
+        f = os.path.join(data, "hist/ar_cortes.json")
+        cache["__cortes__"] = ((jload(f, {}) or {}).get("items") or {}) if os.path.exists(f) else {}
+    return cache["__cortes__"]
+
+
 def score_idea(p, idea, data, asof, n=200, cache=None, mbd=None):
+    cache = cache if cache is not None else {}
+    out = _score_idea(p, idea, data, asof, n, cache, mbd)
+    lst = _cortes(data, cache).get(idea.get("instrument")) or []
+    if lst:  # AR_20261225_1: marca las que cruzan un corte de cupón; no cambia el R (la revisión decide si las separa)
+        f0 = str(idea.get("decision_date") or idea.get("created_at"))[:10]
+        fin = out.get("salida") or (idea.get("horizon_until") or str(D(f0) + dt.timedelta(days=int(idea.get("horizon_days") or 30))))[:10]
+        hits = [x["ex"] for x in lst if f0 < x["ex"] <= min(fin, asof)]
+        if hits:
+            out["cruza_corte"] = hits
+    return out
+
+
+def _score_idea(p, idea, data, asof, n=200, cache=None, mbd=None):
     key = idea.get("proxy") or idea["instrument"]
     cache = cache if cache is not None else {}
     if key not in cache:
@@ -2394,7 +2559,7 @@ def resumen_scores(rows):
         res[g] = {"n": len(xs), "r_medio": rnd(m, 3) if m is not None else None, "aciertos_pct": rnd(sum(1 for v in r if v > 0) / len(r) * 100, 1) if r else None,
                   "peor_r": min(r) if r else None, "r_stop_cierre": med([x.get("r_stop_cierre") for x in xs]), "exceso_r_vs_gemelos": med([(x.get("gemelos") or {}).get("exceso_r") for x in xs]),
                   "percentil_gemelos": med([(x.get("gemelos") or {}).get("percentil") for x in xs]), "brier": br, "brier_neutral": bn,
-                  "brier_skill": rnd(1 - br / bn, 3) if br is not None and bn else None, "ventaja_minima_detectable_r": rnd(2.49 * (sd or 1.5) / math.sqrt(len(r)), 2) if r else None}
+                  "brier_skill": rnd(1 - br / bn, 3) if br is not None and bn else None, "n_cruza_corte": sum(1 for x in xs if x.get("cruza_corte")), "ventaja_minima_detectable_r": rnd(2.49 * (sd or 1.5) / math.sqrt(len(r)), 2) if r else None}
     return res
 
 
