@@ -952,6 +952,9 @@ print("AD ok: cupo 30 con 8 para Argentina; máximo de NAV oficial %.2f con prov
       % (pk2["state"]["peak_nav"], pk1["state"]["nav_usd"], s2P, dol1["control_uup"]["valor_con_los_mismos_umbrales"], dol1["value"], vh["computed"]["cruza_corte"][0]["caida_estimada_pct"]))
 print("TODOS LOS TESTS OK (incl. AD)")
 
+import importlib.util as _iu2
+_e = _iu2.spec_from_file_location("eng_t", E[1]); EN = _iu2.module_from_spec(_e); _e.loader.exec_module(EN)
+EN_t1, EN_replay = EN.toco_t1, lambda i, b: EN.replay_core(EN.Params(json.load(open(P))), i, b)
 # AE. motor 2.2: mínimos con el núcleo, neto de EE.UU., entrada con límite y anulación, gemelos de la misma fecha, fuente de prob_t1, escenario 7
 sysp = lambda pc: stepZ(dict(copy.deepcopy(seed), pending_orders=[dict(ordC, qty=int(pc * 100 / 13.5))]), pxC, "2026-12-22", rules=RU(False))["state"]
 s50, s30 = sysp(50), sysp(30)
@@ -981,17 +984,37 @@ def fila15(bars, **k):
     return stepB(dict(copy.deepcopy(seed), pending_orders=[o]), {"KO.US": {"ccy": "USD", "source": "t", "closes": bars}}, bars[-1]["date"])
 B_ = lambda d, o, h, l, c: {"date": d, "o": o, "h": h, "l": l, "c": c}
 f1 = fila15([B_("2026-12-28", 100.2, 101.5, 99.8, 101.0)])
-assert f1["state"]["positions"][0]["entry_px"] == 100.2, "abre bajo el límite: entra a la apertura"
+assert close(f1["state"]["positions"][0]["entry_px"], round(100.2 * 1.0003, 6)), "abre bajo el límite: entra a la apertura con el slippage de una orden a mercado"
+f1b = fila15([B_("2026-12-28", 100.74, 101.5, 99.8, 101.0)])
+assert f1b["state"]["positions"][0]["entry_px"] == 100.75, "el slippage no pasa del límite"
 f2 = fila15([B_("2026-12-28", 102.0, 103.0, 101.2, 102.5)])
 assert not f2["state"]["positions"] and len(f2["state"]["pending_orders"]) == 1, "primera rueda sin tocar el límite: sigue viva"
 f3 = fila15([B_("2026-12-28", 102.0, 103.0, 101.2, 102.5), B_("2026-12-30", 102.0, 103.0, 101.0, 102.5)])
 assert not f3["state"]["pending_orders"] and f3["idea_updates"][0]["set"]["status"] == "expired" and "2 ruedas" in f3["idea_updates"][0]["set"]["expired"]["reason"], f3["idea_updates"]
 f4 = fila15([B_("2026-12-28", 97.0, 98.0, 96.5, 97.5)])  # abre a 0,8 ATR del stop
-assert not f4["state"]["positions"] and not f4["ledger"] and f4["anuladas"][0]["motivo"].startswith("el stop queda a 0.80 ATR") and f4["idea_updates"][0]["set"]["expired"]["anulada"], f4.get("anuladas")
+assert not f4["state"]["positions"] and not f4["ledger"] and f4["anuladas"][0]["motivo"].startswith("el stop queda a 0.81 ATR") and f4["idea_updates"][0]["set"]["expired"]["anulada"], f4.get("anuladas")
 f5 = fila15([B_("2026-12-28", 101.6, 102.0, 100.6, 101.0)], targets=[106.0])  # entra a 100,75: (106 − 100,75) / 5,75 = 0,91
 assert not f5["state"]["positions"] and "ganancia/riesgo" in f5["anuladas"][0]["motivo"], f5.get("anuladas")
 f6 = fila15([dict(B_("2026-12-28", 97.0, 98.0, 96.5, 97.5), provisional=True)])
 assert len(f6["state"]["pending_orders"]) == 1 and f6["alertas_provisorias"][0]["tipo"] == "anulacion_posible_con_barra_provisoria", f6["alertas_provisorias"]
+# hallazgos de la revisión del 28-dic: orden sin los campos, sin valid_from, barra que falta, alerta de una orden vencida, cripto con valid_from del día siguiente
+cruda = {k: None for k in ("control_fill", "valid_sessions", "valid_until", "ref_px")}
+g1 = fila15([B_("2026-12-28", 97.0, 98.0, 96.5, 97.5)], **dict(cruda, type="MKT", price=100.0, charter_version="1.15"))
+assert g1["anuladas"] and [x for x in g1["warnings"] if "ORDEN COMPLETADA" in x], "si el CIO no copia la regla, la aplica el motor"
+g2 = fila15([B_("2026-12-28", 97.0, 98.0, 96.5, 97.5)], **dict(cruda, type="MKT", price=100.0, charter_version="1.14", valid_until="2026-12-30"))
+assert len(g2["state"]["positions"]) == 1 and not g2.get("anuladas"), "las órdenes del charter 1.14 siguen a mercado"
+g3 = fila15([B_("2026-12-28", 102.0, 103.0, 101.2, 102.5)], valid_from=None)
+assert g3["state"]["pending_orders"][0]["valid_from"] == "2026-12-28"
+g4 = fila15([B_("2026-12-28", 102.0, 103.0, 101.2, 102.5), B_("2026-12-30", 100.0, 101.0, 99.0, 100.5)])
+assert not g4["state"]["positions"] and not g4["state"]["pending_orders"], "falta la barra del 29: la orden vence igual el 29"
+g5 = fila15([B_("2026-12-28", 102.0, 103.0, 101.2, 102.5), B_("2026-12-29", 102.0, 103.0, 101.2, 102.5), dict(B_("2026-12-30", 100.0, 101.0, 99.0, 100.5), provisional=True)])
+assert not g5["state"]["pending_orders"] and not g5["alertas_provisorias"], "una orden vencida no avisa un llenado posible"
+oA = {"idea_id": "AE-C", "instrument": "ADA", "venue": "Binance", "asset_class": "crypto", "ccy": "USD", "direction": "long", "qty": 1000, "type": "MKT", "valid_from": "2026-12-29", "valid_until": "2026-12-31", "decided_at": "2026-12-28T12:58:00Z",
+      "stop": 0.10, "targets": [0.15], "sleeve": "exploration", "strategy_tag": "crypto_trend", "charter_version": "1.14"}
+bA = [B_("2026-12-28", 0.12, 0.125, 0.118, 0.121), B_("2026-12-29", 0.122, 0.125, 0.119, 0.123), B_("2026-12-30", 0.13, 0.131, 0.128, 0.129)]
+cA = lambda **k: stepB(dict(copy.deepcopy(seed), pending_orders=[dict(oA, **k)]), {"ADA": {"ccy": "USD", "source": "t", "closes": bA}}, "2026-12-30")["state"]["positions"][0]["entry_date"]
+assert cA() == "2026-12-29" and cA(valid_from="2026-12-28") == "2026-12-29" and cA(decided_at=None) == "2026-12-30", "cripto: el día UTC siguiente a la decisión, ni antes ni después"
+assert [x for x in val(dict(e15, stop=98.0, targets=[104.0]))["warnings"] if "nace anulada" in x] and not [x for x in val(e15)["warnings"] if "nace anulada" in x]
 # score: la misma regla en hipótesis; gemelos de la misma fecha; Brier por fuente
 DF = os.path.join(W, "dfecha")
 dias_ = bdays("2025-06-02", "2026-12-31")
@@ -1017,8 +1040,16 @@ assert rA["estado"] == "cerrada" and rA["regla_entrada"]["type"] == "LMT" and gf
 assert rB["estado"] == "anulada" and rB["sin_regla"]["estado"] in ("cerrada", "pendiente") and rB["sin_regla"]["r"] is not None, rB
 assert sf["resumen"]["prob_t1:juicio"]["n"] == 1 and sf["resumen"]["todas"]["n_gemelos_fecha"] == 1 and sf["resumen"]["todas"]["percentil_gemelos_fecha"] == gf["percentil"], sf["resumen"].keys()
 assert run("score", "--ideas", w("aeid2.json", [hA]), "--data", DF, "--params", P, "--asof", "2026-12-31", "--n", "60")["scores"][0]["gemelos_fecha"] == gf, "siempre da lo mismo"
+# con decisión del CIO la entrada se cuenta desde que rigió la orden, y el toque de T1 desde que entró
+hC = dict(hA, id="20261202-EQ-03", status="closed", sleeve="exploration", asset_class="cfd", cio_decision={"decision": "approved", "ts": "2026-12-04T12:58:00Z"})
+rC = run("replay", "--idea", w("aeid3.json", hC), "--path", w("aepath3.json", [B_(d, 100, 101, 99, 100) for d in ("2026-12-02", "2026-12-03", "2026-12-04", "2026-12-07")]), "--params", w("aeP.json", json.load(open(P))))
+assert rC.get("entry_date") in (None, "2026-12-04"), rC
+hD = dict(hA, id="20261202-EQ-04", entry={"type": "MKT", "price": 100.0}, stop=95.0, targets=[107.0], atr=2.5)
+pD = [B_("2026-12-02", 102.0, 107.5, 101.5, 102.0), B_("2026-12-03", 100.5, 101.0, 99.5, 100.0), B_("2026-12-04", 96.0, 96.5, 94.0, 94.5)]
+rD = EN_replay(hD, pD)
+assert rD["entry_date"] == "2026-12-03" and rD["r_multiple"] < 0 and EN_t1(hD, pD, rD["entry_date"]) == 0 and EN_t1(hD, pD, "2026-12-02") == 1, rD
 avisos = lambda **k: [x for x in val(dict(e15, **k))["warnings"] if "prob_t1" in x]
-assert not avisos() and avisos(prob_t1_fuente=None) and avisos(base_rate={"prob_t1": 0.45}) and avisos(prob_t1=0.3846) and avisos(prob_t1_fuente="neutral", prob_t1=0.5) and avisos(prob_t1_fuente="base_generador") and avisos(prob_t1_fuente="base_propia")
+assert not avisos() and avisos(prob_t1_fuente=None) and avisos(base_rate={"prob_t1": 0.45}) and avisos(prob_t1=0.3846) and avisos(prob_t1_fuente="neutral", prob_t1=0.5) and avisos(prob_t1_fuente="base_generador") and avisos(prob_t1_fuente="base_generador", origen="candidata propia: x") and not avisos(prob_t1_fuente="base_generador", origen="candidata:20261224-ruptura_55-F") and avisos(prob_t1_fuente="base_propia")
 assert not val(dict(e15, prob_t1_fuente="ojo"))["ok"] and not val(dict(e15, atr=None))["ok"] and not avisos(prob_t1_fuente="base_propia", prob_t1_base={"n": 40, "fuente": "x"})
 # escenario 7 y sector de la cripto
 s7 = [x for x in y1["stress"] if x["scenario"].startswith("7")][0]
@@ -1026,8 +1057,6 @@ assert close(s7["pnl_pct"], round(-0.1 * 5.7875 / 1.057875, 3), 1e-2) and s7["in
 ada = full({"id": "AE-ADA", "sleeve": "exploration", "strategy_tag": "crypto_trend", "instrument": "ADA", "asset_class": "crypto", "direction": "long", "ccy": "USD", "entry": {"type": "MKT", "price": 0.12}, "stop": 0.11,
             "targets": [0.14], "atr": 0.008, "horizon_days": 20, "sector": "Cripto (capa 1)", "issuer": "ADA"}, venue="Binance", charter_version="1.15", prob_t1=0.4, prob_t1_fuente="juicio", stop_basis="toque")
 assert val(ada)["ok"] and not [x for x in val(ada)["warnings"] if "GICS" in x], val(ada)
-import importlib.util as _iu2
-_e = _iu2.spec_from_file_location("eng_t", E[1]); EN = _iu2.module_from_spec(_e); _e.loader.exec_module(EN)
 assert {str(d) for d in EN.feriados_nyse(2026)} == {"2026-01-01", "2026-01-19", "2026-02-16", "2026-04-03", "2026-05-25", "2026-06-19", "2026-07-03", "2026-09-07", "2026-11-26", "2026-12-25"}
 assert {str(d) for d in EN.feriados_nyse(2027)} == {"2027-01-01", "2027-01-18", "2027-02-15", "2027-03-26", "2027-05-31", "2027-06-18", "2027-07-05", "2027-09-06", "2027-11-25", "2027-12-24"}
 assert str(EN.ruedas_despues(_dt.date(2026, 12, 31), 2)) == "2027-01-04"
