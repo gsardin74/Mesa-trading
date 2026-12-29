@@ -334,6 +334,12 @@ assert [FU.num(x) for x in ("-0.21%", "1,553,565", "n/a", "2.5B", None, "Jan 2")
 _k = FU.consenso(_arma({"info": {"curr": {"price": "USD", "financial": "TWD"}}, "estimates": {"stats": {"quarterly": {"epsThis": {"last": 1.5, "this": 2.5}, "revenueThis": {"last": 10, "this": "[PRO]"}}},
                  "table": {"quarterly": {"lastDate": 0, "dates": ["2026-09-30", "2026-12-31"], "analysts": [9, 26]}}}}))
 assert _k == {"bpa": 2.5, "bpa_hace_un_anio": 1.5, "ingresos": None, "ingresos_hace_un_anio": 10, "periodo_cierre": "2026-12-31", "analistas": 26, "moneda": "TWD"}, _k
+with _tf.TemporaryDirectory() as t6:
+    FU.bajar, _b0 = (lambda u: json.dumps(_pg("The last earnings date was Wednesday, November 11, 2026.")).encode()), FU.bajar
+    FU.time.sleep, _s0 = (lambda s_: None), FU.time.sleep
+    assert FU.argentina(t6, {"ar_stocks": ["GGAL", "ALUA"]}, _dt.datetime(2026, 12, 28, 22, tzinfo=U), X.escribir) == 14
+    FU.bajar, FU.time.sleep = _b0, _s0
+    _fa = X.leer(t6, "quotes/fundamentals_ar.json"); assert "VIST" in _fa["items"] and _fa["sin_dato"] == ["ALUA"] and _fa["items"]["YPFD"]["adr"] == "YPF" and _fa["items"]["GGAL"]["ultimo_balance"] == "2026-11-11"
 _t = "The forward 12-month P/E ratio for the S&P 500 is 16.9. This P/E ratio is below the 5-year average (19.7) and below the 10-year average (18.8)."
 assert FU.pe_factset("Valuation: " + _t.replace(" ratio", "\nratio")) == {"fwd_pe": 16.9, "pe_prom_5a": 19.7, "pe_prom_10a": 18.8} and FU.pe_factset("nada") is None
 with _tf.TemporaryDirectory() as t4:
