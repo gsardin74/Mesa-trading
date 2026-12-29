@@ -325,6 +325,16 @@ def main():
         s.loader.exec_module(F)
         etfs = set(json.load(open(os.path.join(AQUI, "universe.json")))["us_etfs"])
         tareas.append(("ext_us", "quotes/ext_us.json", lambda: extendido(a.out, F.sa_quote, etfs)))
+    if not a.sin_red and not a.solo:  # fundamentals: una vez por día (pipeline/fundamentales.py)
+        s2 = importlib.util.spec_from_file_location("fundamentales", os.path.join(AQUI, "fundamentales.py"))
+        FU = importlib.util.module_from_spec(s2)
+        s2.loader.exec_module(FU)
+        uni = json.load(open(os.path.join(AQUI, "universe.json")))
+        if not FU.fresco(a.out, "quotes/us_earnings.json", ahora):
+            tareas.append(("us_fundamentals", None, lambda: FU.eeuu(a.out, uni, ahora, escribir)))
+        if not FU.fresco(a.out, "quotes/fundamentals_ar.json", ahora):
+            tareas.append(("fundamentals_ar", None, lambda: FU.argentina(a.out, uni, ahora, escribir)))
+        tareas.append(("sp500_fwd_pe", None, lambda: FU.sp500_pe(a.out, ahora)))
     tareas.append(("cedear_d_bloque", None, lambda: sumar_cedear_d(a.out)))
     tareas.append(("qc", None, lambda: qc(a.out, hoy)))
     tareas = [t for t in tareas if not a.solo or t[0] == a.solo]
