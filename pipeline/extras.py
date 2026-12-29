@@ -171,6 +171,39 @@ def cedears_d(out, ruedas=5):
     return {"nota": "adv_usd: volumen propio de la especie D por su cierre, promedio de las últimas ruedas archivadas (las sin operaciones cuentan 0). Usar este adv_usd para la regla de liquidez.", "items": items}
 
 
+def bloque_cedear_d(items, t):
+    """Liquidez de la especie D de un papel de EE.UU. para decidir el ruteo sin cruzar archivos (EQ_20261225_2). Informa, no cambia señales."""
+    x = items.get(t + "D")
+    if not x:
+        return {"existe": False}
+    mx = round(0.10 * x["adv_usd"]) if x.get("adv_usd") is not None else None
+    return {"existe": True, "adv_usd": x.get("adv_usd"), "punta_pct": x.get("punta_pct"), "max_pos_usd": mx,
+            "apto_core": bool(x.get("punta_pct") is not None and x["punta_pct"] <= 3 and (mx or 0) >= 300)}
+
+
+def sumar_cedear_d(out):
+    """Agrega cedear_d a quotes/candidatas.json y a los .US de quotes/technicals.json. Devuelve cuántos instrumentos tocó."""
+    items = (leer(out, "quotes/cedears_d.json", {}) or {}).get("items") or {}
+    if not items:
+        raise ValueError("sin quotes/cedears_d.json")
+    n = 0
+    c = leer(out, "quotes/candidatas.json")
+    if c:
+        for x in c.get("candidatas") or []:
+            if str(x.get("instrument", "")).endswith(".US"):
+                x["cedear_d"] = bloque_cedear_d(items, x["instrument"][:-3])
+                n += 1
+        escribir(out, "quotes/candidatas.json", c)
+    t = leer(out, "quotes/technicals.json")
+    if t:
+        for k, x in (t.get("instruments") or {}).items():
+            if k.endswith(".US"):
+                x["cedear_d"] = bloque_cedear_d(items, k[:-3])
+                n += 1
+        escribir(out, "quotes/technicals.json", t)
+    return n
+
+
 def qc(out, hoy):
     """[{check, symbol, value, threshold, status, detalle}]: sólo lo que no pasa, más un resumen por control."""
     res, resumen = [], {}
@@ -285,6 +318,7 @@ def main():
         s.loader.exec_module(F)
         etfs = set(json.load(open(os.path.join(AQUI, "universe.json")))["us_etfs"])
         tareas.append(("ext_us", "quotes/ext_us.json", lambda: extendido(a.out, F.sa_quote, etfs)))
+    tareas.append(("cedear_d_bloque", None, lambda: sumar_cedear_d(a.out)))
     tareas.append(("qc", None, lambda: qc(a.out, hoy)))
     tareas = [t for t in tareas if not a.solo or t[0] == a.solo]
     for nombre, rel, fn in tareas:
@@ -292,7 +326,7 @@ def main():
             r = fn()
             if rel:
                 escribir(a.out, rel, {"asof": sello, **r})
-            else:
+            elif nombre == "qc":
                 man["qc"] = r
             fuentes[nombre] = {"ok": True, "ts": sello}
         except Exception as e:  # noqa: BLE001

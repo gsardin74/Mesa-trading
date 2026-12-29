@@ -1,5 +1,5 @@
 {
- "version": "1.5",
+ "version": "1.6",
  "initial_capital": 10000,
  "inception": "2026-12-07",
  "commission": {
@@ -58,7 +58,8 @@
   "max_margin": 0.3,
   "max_systematic_notional": 0.6,
   "max_var95": 0.035,
-  "max_cvar975": 0.05
+  "max_cvar975": 0.05,
+  "satelites_min0_nucleo": 0.4
  },
  "regimes": {
   "RISK-ON": {
@@ -583,6 +584,21 @@
      "canje_cedear_d": -3
     },
     "supuesto": "QQQ, acciones y CEDEARs por beta (+ canje −3 en especie D); Argentina −45"
+   },
+   {
+    "name": "7 Canje a 0 con EE.UU. sin cambio (informativo)",
+    "shocks": {
+     "SPY.US": 0,
+     "QQQ.US": 0,
+     "BTC": 0,
+     "GLD.US": 0,
+     "AL30D": 0,
+     "ar_equity": 0,
+     "us_stock": 0,
+     "canje_cedear_d": "observado"
+    },
+    "supuesto": "los CEDEARs en especie D pierden todo el canje CCL/MEP observado (CANJE_PCT de latest.json): −c/(1+c); lo demás sin cambio. Aprobado por Gastón el 28-dic (RSK_20261225_2); no reemplaza los escenarios 2 y 6",
+    "informativo": true
    }
   ]
  },
@@ -596,7 +612,35 @@
   "min_rr": 1.0,
   "cost_hurdle_mult": 2,
   "max_horizon_days": 60,
-  "fuente": "Modo exploración, pedido de Gastón del 23-dic-2026 (12 posiciones x 0,25% = 3%). Desde 2026-12-27 (CIO_20261225_3, aprobada por Gastón el 25-dic): 30 lugares con 0,25% por idea, 8 reservados para Argentina (country AR: las de otros países usan como máximo 22), riesgo abierto del cupo 7,5% y nocional 90% del NAV (topes calculados por el CIO para 30 posiciones; su confirmación sigue en CIOW_20261226_2)"
+  "fuente": "Modo exploración, pedido de Gastón del 23-dic-2026. Desde 2026-12-27 (CIO_20261225_3, aprobada el 25-dic): 30 lugares con 0,25% por idea, 8 reservados para Argentina (las de otros países usan como máximo 22), riesgo abierto del cupo 7,5% y nocional 90% del NAV, topes confirmados por Gastón el 28-dic (CIOW_20261226_2). Desde 2026-12-28: max_neto_us, tope al nocional neto (compras menos ventas) en acciones de EE.UU. por régimen (CIOW_20261226_2; sin tope definido en RISK-ON; no_accion_us: ETF que no son acciones de EE.UU.) y entrada, orden límite a la referencia ± 0,3 ATR por 2 ruedas con anulación al llenarse (EQ_20261225_1)",
+  "max_neto_us": {
+   "RISK-OFF": 0.4,
+   "NEUTRAL": 0.6
+  },
+  "no_accion_us": [
+   "EEM",
+   "EWZ",
+   "GLD",
+   "SLV",
+   "USO",
+   "TLT",
+   "IEF",
+   "SHY",
+   "TIP",
+   "HYG",
+   "LQD",
+   "EMB",
+   "UUP",
+   "IBIT",
+   "ETHA"
+  ],
+  "entrada": {
+   "desde_charter": "1.15",
+   "lmt_atr": 0.3,
+   "sesiones": 2,
+   "stop_min_atr": 1.0,
+   "min_rr": 1.0
+  }
  },
  "breakout_vol_pctl_max": 0.8,
  "cfd_stock_max_days": 75

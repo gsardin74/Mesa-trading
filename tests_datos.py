@@ -293,5 +293,26 @@ with _tf.TemporaryDirectory() as t2:
 F, o, c = run(dt.datetime(2026, 12, 22, 21, 45, tzinfo=U), "mudo")
 m = json.load(open(o + "/manifest.json"))
 assert "nasdaq" in m["fuentes_degradadas_conocidas"] and "nasdaq" not in m["failed_sources"] and m["fallando_desde"]["nasdaq"] == "2026-12-18T23:09:00Z", (m["failed_sources"], m.get("fuentes_degradadas_conocidas"))
+# semana con viernes feriado: la semana cierra el jueves (MAC_20261228_1); sin calendario, como antes
+sys.argv = ["strategies.py", "--data", o13, "--engine", os.path.join(HERE, "engine.py"), "--params", os.path.join(HERE, "params.json"), "--config", os.path.join(HERE, "pipeline", "strategies.json")]
+_S = _mod("strategies"); _nyse = lambda d: d in _S.E.feriados_nyse(d.year)
+for _j, _esp in (("2026-12-24", True), ("2026-12-31", True), ("2026-12-23", False), ("2027-01-07", False), ("2027-01-08", True)):
+    assert _S.is_period_end([_j], 0, "weekly", _nyse) == _esp, _j
+assert not _S.is_period_end(["2026-12-24"], 0, "weekly") and _S.is_period_end(["2026-12-31"], 0, "monthly", _nyse) and _S.is_period_end(["2026-12-24", "2026-12-28"], 0, "weekly")
+# liquidez de la especie D en candidatas y technicals (EQ_20261225_2)
+with _tf.TemporaryDirectory() as t3:
+    X.escribir(t3, "quotes/cedears_d.json", {"items": {"MSFTD": {"adv_usd": 341214, "punta_pct": 0.55}, "CRMD": {"adv_usd": 7219, "punta_pct": 3.78}}})
+    X.escribir(t3, "quotes/candidatas.json", {"candidatas": [{"instrument": "MSFT.US"}, {"instrument": "CRM.US"}, {"instrument": "GE.US"}, {"instrument": "ADA"}]})
+    X.escribir(t3, "quotes/technicals.json", {"instruments": {"MSFT.US": {"close": 1}, "GGAL": {"close": 1}}})
+    assert X.sumar_cedear_d(t3) == 4
+    _q = [c.get("cedear_d") for c in X.leer(t3, "quotes/candidatas.json")["candidatas"]]
+    assert _q[0]["apto_core"] and _q[0]["max_pos_usd"] == 34121 and not _q[1]["apto_core"] and _q[2] == {"existe": False} and _q[3] is None, _q
+    assert "cedear_d" not in X.leer(t3, "quotes/technicals.json")["instruments"]["GGAL"]
+# hard-dollar: puntas, volumen y TIR al punto medio (AR_20261228_1); devaluación por plazo sin letra de referencia (AR_20261225_2)
+_hd = C.build({"ar_bonds": {"AL35D": {"c": 69.38, "px_bid": 61.5, "px_ask": 73.0, "v": 900000.0, "q_op": 40}, "GD30D": {"c": 60.0, "px_bid": 59.9, "px_ask": 60.1, "v": 13600.0, "q_op": 5}, "GD35D": {"c": 72.0, "px_bid": 71.9, "px_ask": 72.1, "v": 900000.0, "q_op": 90}}, "ar_notes": {}}, [], _dt.date(2026, 12, 28))["hard_dollar"]
+_hd = {x["ticker"]: x for x in _hd}
+assert _hd["AL35D"]["punta_ancha"] and _hd["AL35D"]["punta_pct"] > 17 and _hd["AL35D"]["tir_medio"] > _hd["AL35D"]["tir"] and _hd["GD30D"]["iliquida"] and not _hd["GD30D"]["operable"] and _hd["GD35D"]["operable"], _hd
+_dl = C.dollar_linked({"D29E7": {"px_bid": 162000, "px_ask": 162050, "v": 1, "q_op": 50}, "D31M7": {"px_bid": 160000, "px_ask": 160100, "v": 1, "q_op": 50}}, [{"meses_365_12": 1.0, "tem_medio_365_12": 0.021}, {"meses_365_12": 5.0, "tem_medio_365_12": 0.022}], [{"date": "2026-12-28", "v": 1630.0}], _dt.date(2026, 12, 29))
+assert _dl["deval_ref"] is None and [x["extrapolada"] for x in _dl["deval_plazos"]] == [False, True, True, True], _dl["deval_plazos"]
 print("complementos ok: %d avisos de calidad en el caso armado; opciones, ADR, LELINK, calendario, puerta de reglas, cortes de cupón, cruce con data912 y fuentes degradadas" % len(q_["avisos"]))
-print("capa de datos: 16 escenarios ok")
+print("capa de datos: 19 escenarios ok")

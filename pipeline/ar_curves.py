@@ -28,6 +28,7 @@ import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REF_MESES, REF_RANGO, REF_VOL_MIN, REF_PUNTA_MAX, REF_CER_DIAS = 4.5, (3.0, 6.0), 1e9, 1.0, 45  # referencia de carry_v5, fijada el 2026-12-23 antes de su primera señal
+HD_PUNTA_MAX, HD_VOL_MIN = 3.0, 50000.0  # hard-dollar: punta (%) y volumen del día (USD) desde los que el último precio se considera operable; sólo marcan
 MES = 365 / 12  # doceavo de año: convención de los insumos del carry (AR_20261209_1, aprobada por Gastón el 15-dic-2026)
 
 
@@ -172,8 +173,15 @@ def dollar_linked(q, fijas, a3500, settle, ref=None):
     out.sort(key=lambda x: x["maturity"])
     buenos = [(x["meses_365_12"], x["deval_implicita_365_12"]) for x in out if not x["punta_ancha"]]
     d, ex = interp(buenos, ref["meses_365_12"]) if ref and buenos else (None, None)
+    # por plazo, aunque no haya letra de referencia ese día (AR_20261225_2): dice con qué especies y si está extrapolada
+    usa, calidad = (buenos, "punta de hasta 1%") if buenos else ([(x["meses_365_12"], x["deval_implicita_365_12"]) for x in out], "sólo puntas anchas")
+    plazos = []
+    for m_ in (3, 4, 5, 6):
+        d_, ex_ = interp(usa, m_) if usa else (None, None)
+        if d_ is not None:
+            plazos.append({"meses_365_12": m_, "deval_implicita_365_12": round(d_, 6), "extrapolada": ex_, "calidad": calidad})
     return {"a3500": e, "a3500_date": a["date"], "nota": "vencimiento leído del ticker; punto medio; iliquida: menos de 20 operaciones; deval_implicita = (1 + TEM de la Lecap al mismo plazo) / (1 + TEM en USD) − 1",
-            "items": out, "deval_ref": None if d is None else {"plazo_de": ref["ticker"], "meses_365_12": ref["meses_365_12"], "deval_implicita_365_12": round(d, 6), "extrapolada": ex,
+            "deval_plazos": plazos, "items": out, "deval_ref": None if d is None else {"plazo_de": ref["ticker"], "meses_365_12": ref["meses_365_12"], "deval_implicita_365_12": round(d, 6), "extrapolada": ex,
                                                                "con": [x["ticker"] for x in out if not x["punta_ancha"]]}}
 
 
@@ -210,7 +218,14 @@ def build(quotes, cer_rows, today, holidays=(), a3500_rows=(), vol_cierre=None):
             pg = _d(prox[0]) if (_d(prox[0]).weekday() < 5 and prox[0] not in holidays) else next_business(_d(prox[0]), 1, holidays)
             prox = {"pago": pg.isoformat(), "ex": prev_business(pg, 1, holidays).isoformat(), "cupon": float(prox[1]), "amort": float(prox[2]),
                     "caida_estimada_pct": round((float(prox[1]) + float(prox[2])) / p * 100, 2)}
+        # qué tan operable es el precio que fija la TIR (AR_20261228_1): puntas, volumen en nominales y en USD, y la TIR al punto medio
+        pm, anc = punta(r)
+        ymid, mdm, _ = irr(flows, pm, settle) if pm else (None, None, None)
+        v_usd = float(r.get("v") or 0) * p / 100
         out["hard_dollar"].append({"ticker": sym, "ley": b["ley"], "maturity": b["maturity"], "px": p, "v": r.get("v"), "proximo_pago": prox,
+                                   "px_bid": r.get("px_bid"), "px_ask": r.get("px_ask"), "px_medio": pm, "punta_pct": anc, "punta_ancha": anc is None or anc > HD_PUNTA_MAX,
+                                   "v_usd": round(v_usd), "q_op": r.get("q_op"), "iliquida": v_usd < HD_VOL_MIN, "tir_medio": round(ymid, 5) if ymid is not None else None,
+                                   "operable": anc is not None and anc <= HD_PUNTA_MAX and v_usd >= HD_VOL_MIN,
                                    "tir": round(y, 5), "md": round(md, 3), "vida_promedio": round(life, 3),
                                    "residual": round(resid, 4), "paridad": round(p / resid, 4) if resid > 0 else None})
     # pesos: tasa fija
