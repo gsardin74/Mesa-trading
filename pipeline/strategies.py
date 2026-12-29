@@ -622,7 +622,7 @@ def main():
         cal_src = px[assets[0]] if kind != "us" else (bench or px[assets[0]])
         cal = sorted(cal_src)
         st = {"assets": assets, "px": px, "freq": cfg["freq"], "bench": bench, "cfg": cfg,
-              "cerrado": (lambda d: d in E.feriados_nyse(d.year)) if kind == "us" else (lambda d: d.isoformat() in FER_AR) if kind == "ar_usd" else None}
+              "cerrado": (lambda d: d in E.feriados_nyse(d.year)) if kind == "us" else (lambda d: d.isoformat() in FER_AR or (d.month, d.day) == (12, 31)) if kind == "ar_usd" else None}
         fwd = cfg.get("forward_start", FWD)  # una regla registrada después del 2026-12-07 corre forward desde su publicación
         bt_diag, fw_diag, now_diag, bt_rf = {}, {}, {}, []
         bt, bt_trades, _, _ = simulate(sid, st, cal, diag=bt_diag, rf_out=bt_rf)

@@ -7,7 +7,7 @@ quotes/fundamentals_ar.json  lo mismo para las acciones argentinas con ADR (AR_2
 hist/sp500_fwd_pe.csv        P/E forward 12 meses del S&P 500 de cada FactSet Earnings Insight semanal (RAT_20261222_1)
 
 Fuentes: stockanalysis.com (datos de S&P Global) y el PDF público de FactSet. Un dato que no está queda en null: no se estima ninguno."""
-import csv, datetime as dt, io, json, os, re, subprocess, sys, time, urllib.error, urllib.request
+import csv, datetime as dt, io, json, os, re, subprocess, sys, time, urllib.request
 
 UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36", "Accept": "*/*"}
 SA = "https://stockanalysis.com/stocks/%s/%s__data.json"
@@ -137,11 +137,17 @@ def eeuu(out, uni, ahora, escribir):
         p = r["proxima"] if r["proxima"] and r["proxima"] >= hoy.isoformat() else None
         er[s] = {"fecha": p, "horario": r["horario"] if p else None, "confirmada": r["confirmada"] if p else None,
                  "dias": (dt.date.fromisoformat(p) - hoy).days if p else None, "ultima": r["ultima"] or (ant.get(s) or {}).get("ultima"), "consenso": None}
+    seguidas, t0 = 0, time.time()
     for s in sorted((s for s, x in er.items() if x["dias"] is not None and x["dias"] <= 21), key=lambda s: er[s]["dias"])[:70]:
+        if seguidas >= 5 or time.time() - t0 > 120:
+            er[s]["consenso_error"] = "omitido"
+            continue
         try:
             er[s]["consenso"] = consenso(json.loads(bajar(SA % (s.lower(), "forecast/"))))
+            seguidas = 0
         except Exception as e:  # noqa: BLE001
             er[s]["consenso_error"] = repr(e)[:80]
+            seguidas += 1
         time.sleep(0.25)
     fuente = "stockanalysis.com (S&P Global)"
     escribir(out, "quotes/us_fundamentals.json", {"asof": sello(ahora), "fuente": fuente, "nota": "porcentajes en %; cap_usd y ev_usd en USD; pe_forward sobre el consenso a 12 meses; null = sin dato", "items": {s: c for s, (c, _) in sorted(ok.items())}, "sin_dato": mal})
@@ -197,14 +203,19 @@ def sp500_pe(out, ahora, tope=12, semanas=60, bajar_=None, texto_=None):
     hoy = ahora.date()
     v = hoy - dt.timedelta(days=(hoy.weekday() - 4) % 7)
     pend = [d for d in (v - dt.timedelta(days=7 * i) for i in range(semanas)) if d.isoformat() not in rows and d.isoformat() not in no]
-    nuevos = 0
+    nuevos, falla, t0 = 0, None, time.time()
     for d in pend[:tope]:
+        if time.time() - t0 > 120:
+            break
         try:
             b = (bajar_ or bajar)(FS % d.strftime("%m%d%y"))
-            x = pe_factset((texto_ or texto_pdf)(b)) if b[:4] == b"%PDF" else None
-        except urllib.error.HTTPError as e:
-            if e.code != 404:
-                raise
+            if b[:4] != b"%PDF":
+                raise ValueError("la respuesta no es un PDF")
+            x = pe_factset((texto_ or texto_pdf)(b))
+        except Exception as e:  # noqa: BLE001  sólo un 404 dice que esa semana no hubo informe; con otra falla se guarda lo bajado y se corta
+            if getattr(e, "code", None) != 404:
+                falla = e
+                break
             x = None
         if x:
             rows[d.isoformat()] = {"date": d.isoformat(), **x, "base": (d - dt.timedelta(days=1)).isoformat()}
@@ -212,7 +223,7 @@ def sp500_pe(out, ahora, tope=12, semanas=60, bajar_=None, texto_=None):
         elif (hoy - d).days >= 5:
             no.add(d.isoformat())  # semana sin informe (feriados y fin de año): no se vuelve a pedir
     if not rows:
-        raise RuntimeError("sin informes de FactSet")
+        raise falla or RuntimeError("sin informes de FactSet")
     os.makedirs(os.path.dirname(f), exist_ok=True)
     with open(f, "w", newline="") as fh:
         w = csv.DictWriter(fh, cols)
@@ -222,6 +233,8 @@ def sp500_pe(out, ahora, tope=12, semanas=60, bajar_=None, texto_=None):
     with open(os.path.join(out, meta_f), "w") as fh:
         json.dump({"asof": sello(ahora), "fuente": "FactSet Earnings Insight (PDF público semanal)", "sin_informe": sorted(no),
                    "nota": "P/E sobre el BPA forward a 12 meses; base: precio del jueves anterior al informe (inferido del calendario de publicación); el informe no trae el BPA forward en dólares"}, fh, ensure_ascii=False)
+    if falla:
+        raise falla
     return nuevos
 
 

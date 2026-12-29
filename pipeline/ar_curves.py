@@ -221,7 +221,7 @@ def build(quotes, cer_rows, today, holidays=(), a3500_rows=(), vol_cierre=None):
         # qué tan operable es el precio que fija la TIR (AR_20261228_1): puntas, volumen en nominales y en USD, y la TIR al punto medio
         pm, anc = punta(r)
         ymid, mdm, _ = irr(flows, pm, settle) if pm else (None, None, None)
-        v_usd = float(r.get("v") or 0) * p / 100
+        v_usd = max(float(r.get("v") or 0), float((vol_cierre or {}).get(sym) or 0)) * p / 100  # con la rueda recién abierta manda el volumen de la anterior
         out["hard_dollar"].append({"ticker": sym, "ley": b["ley"], "maturity": b["maturity"], "px": p, "v": r.get("v"), "proximo_pago": prox,
                                    "px_bid": r.get("px_bid"), "px_ask": r.get("px_ask"), "px_medio": pm, "punta_pct": anc, "punta_ancha": anc is None or anc > HD_PUNTA_MAX,
                                    "v_usd": round(v_usd), "q_op": r.get("q_op"), "iliquida": v_usd < HD_VOL_MIN, "tir_medio": round(ymid, 5) if ymid is not None else None,

@@ -311,6 +311,8 @@ with _tf.TemporaryDirectory() as t3:
 # hard-dollar: puntas, volumen y TIR al punto medio (AR_20261228_1); devaluación por plazo sin letra de referencia (AR_20261225_2)
 _hd = C.build({"ar_bonds": {"AL35D": {"c": 69.38, "px_bid": 61.5, "px_ask": 73.0, "v": 900000.0, "q_op": 40}, "GD30D": {"c": 60.0, "px_bid": 59.9, "px_ask": 60.1, "v": 13600.0, "q_op": 5}, "GD35D": {"c": 72.0, "px_bid": 71.9, "px_ask": 72.1, "v": 900000.0, "q_op": 90}}, "ar_notes": {}}, [], _dt.date(2026, 12, 28))["hard_dollar"]
 _hd = {x["ticker"]: x for x in _hd}
+_ho = C.build({"ar_bonds": {"GD30D": {"c": 60.0, "px_bid": 59.9, "px_ask": 60.1, "v": 13600.0, "q_op": 5}}, "ar_notes": {}}, [], _dt.date(2026, 12, 28), (), (), {"GD30D": 900000})["hard_dollar"][0]
+assert _ho["operable"] and _ho["v_usd"] == 540000, _ho  # rueda recién abierta: manda el volumen de la anterior
 assert _hd["AL35D"]["punta_ancha"] and _hd["AL35D"]["punta_pct"] > 17 and _hd["AL35D"]["tir_medio"] > _hd["AL35D"]["tir"] and _hd["GD30D"]["iliquida"] and not _hd["GD30D"]["operable"] and _hd["GD35D"]["operable"], _hd
 _dl = C.dollar_linked({"D29E7": {"px_bid": 162000, "px_ask": 162050, "v": 1, "q_op": 50}, "D31M7": {"px_bid": 160000, "px_ask": 160100, "v": 1, "q_op": 50}}, [{"meses_365_12": 1.0, "tem_medio_365_12": 0.021}, {"meses_365_12": 5.0, "tem_medio_365_12": 0.022}], [{"date": "2026-12-28", "v": 1630.0}], _dt.date(2026, 12, 29))
 assert _dl["deval_ref"] is None and [x["extrapolada"] for x in _dl["deval_plazos"]] == [False, True, True, True], _dl["deval_plazos"]
@@ -337,12 +339,21 @@ assert FU.pe_factset("Valuation: " + _t.replace(" ratio", "\nratio")) == {"fwd_p
 with _tf.TemporaryDirectory() as t4:
     def _baja(u):
         if "122526" in u or "121126" in u:
-            raise FU.urllib.error.HTTPError(u, 404, "no", None, None)
+            raise FU.urllib.request.HTTPError(u, 404, "no", None, None)
         return b"%PDF" + u.encode()
     _n = _dt.datetime(2026, 12, 28, 22, tzinfo=U)
     assert FU.sp500_pe(t4, _n, tope=4, semanas=6, bajar_=_baja, texto_=lambda b: _t) == 2 and FU.sp500_pe(t4, _n, tope=4, semanas=6, bajar_=_baja, texto_=lambda b: _t) == 2
     _f = F2.rcsv(t4, "hist/sp500_fwd_pe.csv"); assert [r["date"] for r in _f] == ["2026-11-20", "2026-11-27", "2026-12-04", "2026-12-18"] and _f[-1]["base"] == "2026-12-17", _f
     assert X.leer(t4, "hist/sp500_fwd_pe_meta.json")["sin_informe"] == ["2026-12-11"]  # el del 25-dic todavía puede salir: se vuelve a pedir
+    for _mala in (lambda u: b"<html>" if "120426" not in u else b"%PDF", lambda u: (_ for _ in ()).throw(FU.urllib.request.HTTPError(u, 403, "no", None, None)) if "120426" not in u else b"%PDF"):
+        with _tf.TemporaryDirectory() as t5:  # una falla que no es 404 no marca la semana como sin informe ni borra lo que ya estaba
+            FU.sp500_pe(t5, _n, tope=1, semanas=2, bajar_=lambda u: b"%PDF", texto_=lambda b: _t)
+            try:
+                FU.sp500_pe(t5, _n, tope=4, semanas=6, bajar_=_mala, texto_=lambda b: _t)
+                raise SystemExit("tenía que fallar")
+            except (ValueError, OSError):
+                pass
+            assert len(F2.rcsv(t5, "hist/sp500_fwd_pe.csv")) == 1 and X.leer(t5, "hist/sp500_fwd_pe_meta.json")["sin_informe"] == []
     X.escribir(t4, "x.json", {"asof": "2026-12-28T10:00:00Z"}); assert FU.fresco(t4, "x.json", _n) and not FU.fresco(t4, "x.json", _n + _dt.timedelta(hours=9)) and not FU.fresco(t4, "no.json", _n)
 print("complementos ok: %d avisos de calidad en el caso armado; opciones, ADR, LELINK, calendario, puerta de reglas, cortes de cupón, cruce con data912 y fuentes degradadas" % len(q_["avisos"]))
 print("capa de datos: 20 escenarios ok")
