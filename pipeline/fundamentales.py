@@ -159,7 +159,7 @@ def eeuu(out, uni, ahora, escribir):
 
 def argentina(out, uni, ahora, escribir):
     panel = list(uni.get("ar_stocks") or [])
-    ok, mal = recorrer([(k, v) for k, v in ADR.items() if not panel or k in panel])
+    ok, mal = recorrer(list(ADR.items()))  # VIST no está en el panel (es CEDEAR y ADR) y también interesa
     if not ok:
         raise RuntimeError("sin datos: %s" % list(mal.items())[:2])
     escribir(out, "quotes/fundamentals_ar.json", {"asof": sello(ahora), "fuente": "stockanalysis.com (S&P Global), sobre el ADR",
