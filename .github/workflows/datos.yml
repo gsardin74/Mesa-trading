@@ -4,11 +4,11 @@ on:
   # GitHub demora o saltea los cron (hasta ~1 h, peor en minutos redondos): minutos "raros", varios intentos
   # y el modo se decide por hora y por la última completa, no por cuál cron disparó.
   schedule:
-    - cron: "17 12 * * 1-5"        # en vivo antes del CIO (09:17 ART): precio fuera de la rueda
+    - cron: "21 11 * * 1-5"        # en vivo antes del CIO (08:21 ART; con la demora de GitHub, 43 a 56 min, corre ~09:10 y el CIO arranca 09:47): precio fuera de la rueda
     - cron: "7,37 13-20 * * 1-5"   # en vivo cada 30 min (10:07-17:37 ART)
     - cron: "12,42 21 * * 1-5"     # después del cierre de NYSE: completa si todavía no hubo una
     - cron: "17 22 * * 1-5"        # último intento después del cierre
-    - cron: "23,53 10 * * 1-5"     # antes de la apertura: completa si todavía no hubo una
+    - cron: "3,23,53 10 * * 1-5"   # antes de la apertura: completa si todavía no hubo una (no antes de las 10:00 UTC: Global Macro la espera desde esa hora)
     - cron: "17 14 * * 0,6"        # fin de semana: cripto y noticias
   workflow_dispatch:
     inputs:
