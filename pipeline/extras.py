@@ -156,9 +156,16 @@ def cedears_d(out, ruedas=5):
     d = os.path.join(out, "closes")
     dias = [(f[:-5], (leer(out, "closes/" + f, {}) or {}).get("px") or {}) for f in (sorted(os.listdir(d))[-ruedas:] if os.path.isdir(d) else [])]
     items = {}
-    for s, m in sorted(meta.items()):
-        if m.get("kind") != "cedears_d_derivado":
-            continue
+    # además de las D con serie en hist/ar, todas las de los papeles de EE.UU. que sigue la capa (EQ_20261225_2: faltaban TMOD, UBERD, GED y otras 90);
+    # si base y D no son el mismo papel en dos monedas (el caso BB y BBD), queda afuera
+    deriv = {s for s, m in meta.items() if m.get("kind") == "cedears_d_derivado"}
+    mep = (((leer(out, "latest.json", {}) or {}).get("items") or {}).get("MEP") or {}).get("px")
+    dir_u = os.path.join(out, "hist/us")
+    for t in (f[:-4] for f in os.listdir(dir_u)) if mep and os.path.isdir(dir_u) else []:
+        cb, cd = (ced.get(t) or {}).get("c"), (ced.get(t + "D") or {}).get("c")
+        if cb and cd and 0.8 < cd * mep / cb < 1.25:
+            deriv.add(t + "D")
+    for s in sorted(deriv):
         r = ced.get(s) or {}
         xs = [(p.get(s) or [0, 0])[:2] for _, p in dias]
         n = len(xs)
