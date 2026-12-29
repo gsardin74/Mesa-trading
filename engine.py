@@ -17,7 +17,7 @@ Comandos:
   shadow   marca y rebalancea un shadow book
   replay   simula una idea (rechazada o con otra política de salida) sobre un path de cierres
   twins    compara una idea con entradas al azar del mismo instrumento (gemelos)
-  score    puntúa en lote ideas e hipótesis: resultado, stop por toque y por cierre, otras políticas, gemelos y Brier de prob_t1
+  score    puntúa en lote ideas e hipótesis: resultado, stop por toque y por cierre, otras políticas, gemelos (fechas al azar y misma fecha) y Brier de prob_t1
 
 Cambios 1.5 (2026-12-13): el núcleo sistemático (sleeve systematic) no suma riesgo a stop ni concentración por emisor
 (se controla por VaR/CVaR, margen y su tope); size del núcleo devuelve el delta contra lo que ya hay (banda de 2 puntos);
@@ -53,6 +53,12 @@ oficiales y el re-marcado con la barra oficial reemplaza el del día (CIOW_20261
 GICS (sector_gics o el nombre antes del paréntesis; CIO_20261225_2); risk avisa la ventana corta y el pro forma toma moneda, clase y
 país de cada ítem o de su orden (RSK_20261225_1); validate avisa el corte de cupón de los hard-dollar y score lo marca (cruza_corte;
 AR_20261225_1); regime suma UUP como control cruzado del dólar cuando DTWEXBGS está viejo, sin cambiar el score (MAC_20261223_1).
+Cambios 2.2.0 (2026-12-28, decisiones de Gastón del 28-dic): mínimos de los satélites en 0 con el núcleo en 40% del NAV o más
+(CIO_20261225_1); tope al neto comprado en acciones de EE.UU. dentro de la exploración, 40% en RISK-OFF y 60% en NEUTRAL
+(CIOW_20261226_2); exploración e hipótesis entran con límite a la referencia ± 0,3 ATR por 2 ruedas y se anulan si al llenarse el stop
+queda a menos de 1 ATR o el rr baja de 1,0: size devuelve la orden, step y score la aplican (EQ_20261225_1; ideas del charter 1.15 en
+adelante); gemelos de la misma fecha en score (CIOW_20261226_1); prob_t1_fuente y Brier por fuente (CIOW_20261226_4); escenario 7 de
+stress con el canje observado (RSK_20261225_2). Técnico: la cripto, el oro y las monedas no piden sector GICS (CIO_20261228_1).
 
 Convenciones:
   qty en unidades del instrumento; valor = qty * px * multiplier (bonos y letras cotizan por 100 VN -> multiplier 0.01;
@@ -62,7 +68,7 @@ Convenciones:
 import argparse, csv, json, math, os, copy, re
 import datetime as dt
 
-ENGINE_VERSION = "2.1.0"
+ENGINE_VERSION = "2.2.0"
 DERIV = {"cfd", "fx_cfd"}
 EPS = 1e-9
 AR_CLASSES = {"stock_ar", "bond", "on", "letra"}  # riesgo Argentina por instrumento (charter sección 5), no por venue
@@ -107,6 +113,43 @@ def sector_key(o):
 
 
 # ---------------- utilidades ----------------
+def feriados_nyse(y):
+    """Días hábiles sin rueda en NYSE por regla (Año Nuevo, MLK, Presidentes, Viernes Santo, Memorial, Juneteenth, 4 de julio, Trabajo,
+    Acción de Gracias y Navidad; si caen sábado pasan al viernes, salvo Año Nuevo, y si caen domingo al lunes). No incluye cierres extraordinarios."""
+    def nth(m, wd, n):
+        d = dt.date(y, m, 1)
+        return d + dt.timedelta(days=(wd - d.weekday()) % 7 + 7 * (n - 1))
+    a, b, c = y % 19, y // 100, y % 100  # Pascua (cómputo gregoriano)
+    h = (19 * a + b - b // 4 - (b - (b + 8) // 25 + 1) // 3 + 15) % 30
+    k = (32 + 2 * (b % 4) + 2 * (c // 4) - h - c % 4) % 7
+    m = (a + 11 * h + 22 * k) // 451
+    pascua = dt.date(y, (h + k - 7 * m + 114) // 31, (h + k - 7 * m + 114) % 31 + 1)
+    mem = dt.date(y, 5, 31)
+    out = {nth(1, 0, 3), nth(2, 0, 3), pascua - dt.timedelta(days=2), mem - dt.timedelta(days=mem.weekday()), nth(9, 0, 1), nth(11, 3, 4)}
+    for mm, dd in ((1, 1), (6, 19), (7, 4), (12, 25)):
+        d = dt.date(y, mm, dd)
+        if d.weekday() == 6:
+            out.add(d + dt.timedelta(days=1))
+        elif d.weekday() == 5:
+            if mm != 1:
+                out.add(d - dt.timedelta(days=1))
+        else:
+            out.add(d)
+    return out
+
+
+def ruedas_despues(d, n, cerrados=None):
+    """La n-ésima rueda contando d si es hábil (lunes a viernes sin los días de cerrados; None = calendario de NYSE)."""
+    k = 0
+    while True:
+        cer = feriados_nyse(d.year) if cerrados is None else cerrados
+        if d.weekday() < 5 and d not in cer and str(d) not in cer:
+            k += 1
+            if k >= n:
+                return d
+        d += dt.timedelta(days=1)
+
+
 def jload(path, default=None):
     if not path:
         return copy.deepcopy(default)
@@ -544,6 +587,8 @@ class Book:
                 lim = float(o["price"])
                 if (s > 0 and l > lim) or (s < 0 and h < lim):
                     return None
+                if o.get("control_fill") and o.get("valid_sessions"):  # límite a la referencia + 0,3 ATR: si abre mejor entra en la apertura y paga el mismo slippage que a mercado
+                    op *= 1 + s * slip
                 return min(op, lim) if s > 0 else max(op, lim)
             if typ == "STOP":
                 stp = float(o["price"])
@@ -611,6 +656,10 @@ class Book:
                     else:
                         self.out["warnings"].append("adjust_stop rechazado (aumenta riesgo): %s" % pos["pos_id"])
                 continue
+            if not o.get("valid_from"):  # sin fecha la orden no vencería nunca: rige desde el primer step que la ve
+                o["valid_from"] = str(asof)
+            if o.get("sleeve") == "exploration" and not o.get("action") and not o.get("control_fill"):
+                self.completar_orden(o)
             keep.append(o)
         st["pending_orders"] = keep
         # 2) sesiones en orden cronológico
@@ -627,15 +676,33 @@ class Book:
         filled = set()
 
         def start_day(o):
-            """Primer día en que vale la orden. Cripto (sesión = día UTC): el día UTC siguiente a la decisión, porque el
-            CIO decide a mitad del día y el rango de ese día incluye horas anteriores a la orden (ENG_20261213_1)."""
+            """Primer día en que vale la orden. Cripto (sesión = día UTC): el día UTC siguiente a la decisión (decided_at), porque el
+            CIO decide a mitad del día y el rango de ese día incluye horas anteriores a la orden (ENG_20261213_1). Sin decided_at, el
+            siguiente a valid_from; con decided_at no se suma otro día a un valid_from que ya es el siguiente."""
             d0 = D(o.get("valid_from") or asof)
             ac = o.get("asset_class")
             if ac is None and o.get("action") == "close":
                 pos = next((x for x in st["positions"] if x["pos_id"] == o.get("pos_id")), None)
                 ac = pos.get("asset_class") if pos else None
-            return d0 + dt.timedelta(days=1) if ac == "crypto" else d0
+            if ac != "crypto":
+                return d0
+            return max(d0, D(str(o["decided_at"])[:10]) + dt.timedelta(days=1)) if o.get("decided_at") else d0 + dt.timedelta(days=1)
         starts = [start_day(o) for o in st["pending_orders"]]
+
+        def vence(o, i):
+            """Último día en que vale la orden: la n-ésima rueda desde que rige (valid_sessions) o valid_until; None si todavía no se sabe.
+            Cripto y papeles .US por calendario (si falta una barra la orden no se estira); el resto, por sus barras oficiales."""
+            if o.get("valid_sessions"):
+                if o.get("asset_class") == "crypto":
+                    return starts[i] + dt.timedelta(days=int(o["valid_sessions"]) - 1)
+                if str(o["instrument"]).endswith(".US"):
+                    return ruedas_despues(starts[i], int(o["valid_sessions"]))
+                pv = provs.get(o["instrument"], ())
+                ds = [d for d, _ in sers.get(o["instrument"], ([], None))[0] if d >= starts[i] and d not in pv]
+                n = int(o["valid_sessions"])
+                return ds[n - 1] if len(ds) >= n else None
+            return D(o["valid_until"]) if o.get("valid_until") else None
+        venc = [vence(o, i) for i, o in enumerate(st["pending_orders"])]
         for day in days:
             for ev in sorted([e for e in events if D(e["date"]) == day], key=lambda e: e["type"]):
                 self.apply_event(ev, applied)
@@ -644,7 +711,7 @@ class Book:
                     continue
                 ser, src = sers.get(o["instrument"], ([], None))
                 c = dict(ser).get(day)
-                if c is None or day < starts[i] or (o.get("valid_until") and day > D(o["valid_until"])):
+                if c is None or day < starts[i] or (venc[i] and day > venc[i]):
                     continue
                 if day in provs.get(o["instrument"], ()):
                     continue  # barra provisoria: la orden se evalúa con la oficial en el step siguiente
@@ -660,6 +727,14 @@ class Book:
                     filled.add(i)
                     continue
                 px = self.fill_price(o, c, bar)
+                mot = anula_fill(o, px) if px is not None else None
+                if mot:  # la orden se habría llenado fuera de lo pre-registrado: se anula (EQ_20261225_1)
+                    filled.add(i)
+                    self.idea_update(o.get("idea_id"), status="expired", expired={"date": str(day), "reason": "anulada al llenarse: " + mot, "anulada": True, "px": rnd(px, 6)})
+                    self.out["expired_orders"].append(o.get("idea_id") or o["instrument"])
+                    self.out.setdefault("anuladas", []).append({"idea_id": o.get("idea_id"), "instrument": o["instrument"], "fecha": str(day), "px": rnd(px, 6), "motivo": mot})
+                    self.out["warnings"].append("ORDEN ANULADA: %s del %s, %s" % (o["instrument"], day, mot))
+                    continue
                 if px is not None:
                     pos = self.open_position(o, day, px, (src or "") + (" (OHLC)" if bar else ""))
                     filled.add(i)
@@ -694,26 +769,42 @@ class Book:
         for ev in events:  # eventos fechados sin sesiones de precio
             if D(ev["date"]) <= asof:
                 self.apply_event(ev, applied)
-        self.alertas_provisorias([o for i, o in enumerate(st["pending_orders"]) if i not in filled], start_day)
         # 3) vencimiento de órdenes no llenadas
-        keep = []
+        keep, hasta = [], {}
         for i, o in enumerate(st["pending_orders"]):
             if i in filled:
                 continue
             ser, _ = sers.get(o["instrument"], ([], None))
-            vu = D(o["valid_until"]) if o.get("valid_until") else None
+            vu = venc[i]
+            if vu is None and o.get("valid_sessions") and asof > starts[i] + dt.timedelta(days=10):
+                vu = starts[i]  # sin ruedas en 10 días: vence igual
             pv = provs.get(o["instrument"], set())
             last = next((d for d, _ in reversed(ser) if d not in pv), None) if ser else None  # última sesión oficial
             if vu and ((last and last >= vu) or asof > vu + dt.timedelta(days=3)):
-                self.idea_update(o.get("idea_id"), status="expired", expired={"date": str(asof), "reason": "no se llenó antes de valid_until"})
+                self.idea_update(o.get("idea_id"), status="expired", expired={"date": str(asof), "reason": "no se llenó en %s ruedas" % o["valid_sessions"] if o.get("valid_sessions") else "no se llenó antes de valid_until"})
                 self.out["expired_orders"].append(o.get("idea_id") or o["instrument"])
                 continue
             if not ser:
                 self.out["warnings"].append("sin precio para orden pendiente %s" % o["instrument"])
             keep.append(o)
+            hasta[id(o)] = venc[i]
         st["pending_orders"] = keep
+        self.alertas_provisorias(keep, start_day, lambda o: hasta.get(id(o)))
 
-    def alertas_provisorias(self, ordenes, start_day):
+    def completar_orden(self, o):
+        """Una orden de exploración del charter 1.15 que llega sin la regla de entrada se completa acá: la regla no depende de quién la copió."""
+        cfg = (self.p.d.get("exploration") or {}).get("entrada")
+        if not cfg or _version(o.get("charter_version")) < _version(cfg["desde_charter"]):
+            return
+        typ = str(o.get("type", "MKT")).upper()
+        r14 = orden_cp14(self.p, {**o, "entry": {"type": typ, "price": o.get("price") or o.get("ref_px"), "valid_until": o.get("valid_until")}}, D(o["valid_from"]))
+        if r14:
+            o.update(r14)
+            self.out["warnings"].append("ORDEN COMPLETADA: %s llegó sin la regla de entrada del charter 1.15; queda %s %s con control al llenarse" % (o["instrument"], o["type"], o.get("price")))
+        else:
+            self.out["warnings"].append("orden de exploración %s sin ATR o sin precio de referencia: no se puede aplicar la regla de entrada del charter 1.15" % o["instrument"])
+
+    def alertas_provisorias(self, ordenes, start_day, hasta):
         """Qué pasaría si la barra provisoria fuera la oficial: salidas de posiciones, llenado de límites y stops de entrada y, desde 1.10,
         órdenes MKT que se llenan esa rueda (BO_20261221_1). Sólo avisa:
         no cambia posiciones, órdenes, ledger ni NAV; el fill o la salida se registran con la barra oficial (charter secciones 7 y 10)."""
@@ -753,7 +844,7 @@ class Book:
                 continue
             mkt = str(o.get("type", "MKT")).upper() not in ("LMT", "STOP")
             for day, c, bar, src in provisorias(o["instrument"], o):
-                if day < start_day(o) or (o.get("valid_until") and day > D(o["valid_until"])):
+                if day < start_day(o) or (hasta(o) and day > hasta(o)):
                     continue
                 if typ == "MKT":
                     # la orden se llena a la apertura de esa rueda, pero se registra con la barra oficial (BO_20261221_1): sólo se estima
@@ -773,8 +864,9 @@ class Book:
                                "barra": {"c": c}, "fuente": src, "qty": o.get("qty"), "px_estimado": rnd(px, 6)})
                     self.out["audit"].append("orden a mercado de %s: se llena con la barra oficial del %s (precio estimado %.4f)" % (o["instrument"], day, px))
                     break
-                al.append({"tipo": "fill_posible_con_barra_provisoria", "idea_id": o.get("idea_id"), "instrument": o["instrument"], "fecha": str(day), "nivel": o.get("price"),
-                           "barra": bar or {"c": c}, "fuente": src, "qty": o.get("qty"), "px_estimado": rnd(px, 6)})
+                mot = anula_fill(o, px)
+                al.append({"tipo": "anulacion_posible_con_barra_provisoria" if mot else "fill_posible_con_barra_provisoria", "idea_id": o.get("idea_id"), "instrument": o["instrument"], "fecha": str(day), "nivel": o.get("price"),
+                           "barra": bar or {"c": c}, "fuente": src, "qty": o.get("qty"), "px_estimado": rnd(px, 6), **({"motivo": mot} if mot else {})})
                 self.out["warnings"].append("FILL POSIBLE con barra provisoria: %s del %s toca %s; se registra con la barra oficial" % (o["instrument"], day, o.get("price")))
                 break
         self.out["alertas_provisorias"] = st["alertas_provisorias"] = al
@@ -819,13 +911,15 @@ class Book:
             e["last_interest_date"] = str(nav_day)
 
 
-def sleeve_ranges(reg, en_cash):
+def sleeve_ranges(reg, en_cash, nucleo_pct=0.0, umbral=None):
     """Rangos de sleeves del régimen; con las reglas de tendencia en cash (charter sección 4, CP-1) los mínimos de los satélites pasan a 0 y
-    el máximo de cash a 100%. Los máximos de los satélites y el mínimo de cash siguen siendo los del régimen."""
+    el máximo de cash a 100%. Con el núcleo en umbral (40% del NAV) o más, los mínimos de los satélites son 0 en todo régimen
+    (CIO_20261225_1). Los máximos de los satélites y el mínimo de cash siguen siendo los del régimen."""
     r = {k: list(v) for k, v in reg["sleeves"].items()}
-    if en_cash:
+    if en_cash or (umbral is not None and (nucleo_pct or 0) >= umbral * 100 - EPS):
         for k in ("core", "tactical", "opportunistic"):
             r[k][0] = 0
+    if en_cash:
         r["cash"][1] = 100
     return r
 
@@ -979,12 +1073,15 @@ def mark_and_metrics(st, p, px, asof, out, nav_day=None):
     st["crypto_pct"], st["option_premium_pct"], st["margin_used_pct"] = pct(crypto), pct(opt_prem), pct(margin)
     ru = rules_state(st, px, nav_day, out)
     en_cash = bool(ru and ru["en_cash"])
-    rg = sleeve_ranges(reg, en_cash)
+    nuc, umb = pct(expo["by_sleeve"].get("systematic", 0.0)) or 0.0, p.d["limits"].get("satelites_min0_nucleo")
+    rg = sleeve_ranges(reg, en_cash, nuc, umb)
+    min0 = umb is not None and nuc >= umb * 100 - EPS
     sl = {k: {"pct": pct(expo["by_sleeve"].get(k, 0.0)), "range": rg[k]} for k in ("core", "tactical", "opportunistic")}
     sl["cash"] = {"pct": pct(max(0.0, st["cash_usd"])), "range": rg["cash"]}
     if ru:
         st["rules_state"] = ru
         st["sleeves_note"] = "Rangos %s%s (motor %s, reglas al %s)" % (st.get("regime") or "NEUTRAL", " con CP-1: lrs_v1 y trend_multi_v1 en cash, mínimos de satélites en 0 y cash hasta 100%" if en_cash
+                                                                        else ": mínimos de satélites en 0 porque el núcleo tiene %.1f%% del NAV (40%% o más)" % nuc if min0
                                                                         else ": las reglas tienen posición, rigen los mínimos del régimen", ENGINE_VERSION, ru.get("asof"))
     if px.mep is not None and px.mep_source:
         st["mep_source"] = "%s (precios al %s)" % (px.mep_source, px.asof or asof)
@@ -997,6 +1094,9 @@ def mark_and_metrics(st, p, px, asof, out, nav_day=None):
         sl["exploration"] = {"pct": pct(expo["by_sleeve"].get("exploration", 0.0)), "range": [0, cfg_x["max_notional"] * 100], "posiciones": len(xs), "max_posiciones": cfg_x["max_positions"],
                              "posiciones_ar": sum(1 for x in xs if country_of(x) == "AR"), "reserva_ar": cfg_x.get("reserva_ar", 0),
                              "riesgo_abierto_pct": pct(rx), "max_riesgo_pct": cfg_x["max_open_risk"] * 100, "nota": "cupo de exploración: ideas chicas para juntar evidencia"}
+        tn = (cfg_x.get("max_neto_us") or {}).get(st.get("regime") or "NEUTRAL")
+        npos, ntot = neto_us_exploracion(p, st, px.mep)
+        sl["exploration"].update(neto_us_pct=pct(npos), neto_us_con_ordenes_pct=pct(ntot), max_neto_us_pct=tn * 100 if tn is not None else None)
     st["sleeves"] = sl
     st["gross_cap_pct"] = reg["gross"]
     act = [b["name"] for b in p.d["breakers"] if st["dd_pct"] <= b["dd"]]
@@ -1092,6 +1192,59 @@ def cmd_step(a):
     jdump(out, a.out)
 
 
+# ---------------- entrada de exploración e hipótesis (charter sección 7, EQ_20261225_1) ----------------
+def orden_cp14(p, idea, desde=None):
+    """Orden de entrada de una idea de exploración o de una hipótesis desde el charter 1.15. entry MKT = límite a la referencia (entry.price)
+    + 0,3 ATR en compras y − 0,3 ATR en ventas, válida 2 ruedas; una entrada LMT o STOP propia conserva su precio y su plazo. En todas,
+    control_fill: la orden se anula si al llenarse el stop queda a menos de 1 ATR o el rr a T1 baja de 1,0. None si la regla no aplica."""
+    cfg = (p.d.get("exploration") or {}).get("entrada")
+    if not cfg or not (idea.get("sleeve") == "exploration" or idea.get("status") in ("hypothesis", "scored")):
+        return None
+    if _version(idea.get("charter_version")) < _version(cfg["desde_charter"]):
+        return None
+    e = idea.get("entry") or {}
+    typ, ref = str(e.get("type", "MKT")).upper(), e.get("price") or idea.get("ref_px")
+    try:
+        ref, atr = float(ref), float(idea.get("atr") or 0)
+    except (TypeError, ValueError):
+        return None
+    if atr <= 0:
+        return None
+    o = {"control_fill": {"stop_min_atr": cfg["stop_min_atr"], "min_rr": cfg["min_rr"]}}
+    if typ == "MKT":
+        o.update(type="LMT", price=rnd(ref + sgn(idea.get("direction", "long")) * cfg["lmt_atr"] * atr, 6), ref_px=ref, valid_sessions=int(cfg["sesiones"]))
+        if desde is not None:
+            cripto, us = idea.get("asset_class") == "crypto", str(idea.get("instrument")).endswith(".US")
+            o["valid_until"] = str(desde + dt.timedelta(days=int(cfg["sesiones"])) if cripto else ruedas_despues(desde, int(cfg["sesiones"]), None if us else ()))
+            if not cripto and not us:
+                o["valid_until_nota"] = "sin contar feriados locales: mandan las 2 ruedas"
+    else:
+        o.update(type=typ, price=e.get("price"), ref_px=ref, **({"valid_until": e["valid_until"]} if e.get("valid_until") else {}))
+    return o
+
+
+def nace_anulada(idea, orden):
+    """Motivo si la orden ya se anularía llenándose en la referencia (sólo entraría si abre peor), o None."""
+    return anula_fill({**idea, "control_fill": orden["control_fill"]}, float(orden["ref_px"] if orden["type"] == "LMT" and orden.get("valid_sessions") else orden.get("price") or orden["ref_px"]))
+
+
+def anula_fill(o, px):
+    """Motivo para anular una orden con control_fill al precio px, o None."""
+    c = o.get("control_fill")
+    if not c or o.get("stop") is None:
+        return None
+    s, stop, atr = sgn(o.get("direction", "long")), float(o["stop"]), float(o.get("atr") or 0)
+    d = s * (px - stop)
+    if d <= EPS:
+        return "el precio de entrada %.4f ya pasó el stop %.4f" % (px, stop)
+    if atr > 0 and d < float(c.get("stop_min_atr", 0)) * atr - 1e-6 * atr:
+        return "el stop queda a %.2f ATR del precio de entrada %.4f (mínimo %s)" % (d / atr, px, c["stop_min_atr"])
+    T = [float(t) for t in o.get("targets") or [] if t is not None]
+    if T and d > EPS and s * (T[0] - px) / d < float(c.get("min_rr", 0)) - 1e-6:
+        return "la relación ganancia/riesgo a T1 queda en %.2f al precio de entrada %.4f (mínimo %s)" % (s * (T[0] - px) / d, px, c["min_rr"])
+    return None
+
+
 # ---------------- validación de ideas (charter secciones 6, 8 y 9) ----------------
 ASSET_CLASSES = {"stock_ar", "cedear", "bond", "on", "letra", "option", "cfd", "fx_cfd", "crypto"}
 SLEEVES = {"core", "tactical", "opportunistic", "systematic", "exploration"}
@@ -1119,6 +1272,38 @@ def chequeos_20(p, idea, E, W, C):
                 E.append("prob_t1 tiene que estar entre 0 y 1 (es %s)" % pr)
         except (TypeError, ValueError):
             E.append("prob_t1 tiene que ser un número")
+    # de dónde sale prob_t1 (CIOW_20261226_4, charter 1.15): la revisión mide el acierto del juicio aparte de las tasas base
+    fu, v15 = g("prob_t1_fuente"), _version(g("charter_version")) >= (1, 15)
+    if fu is None:
+        if v15:
+            W.append("falta prob_t1_fuente: base_generador | base_propia | juicio | neutral (de dónde sale prob_t1; charter sección 6)")
+    elif fu not in ("base_generador", "base_propia", "juicio", "neutral"):
+        E.append("prob_t1_fuente tiene que ser base_generador, base_propia, juicio o neutral (es %s)" % fu)
+    elif isinstance(pr, (int, float)):
+        bg = (g("base_rate") or g("tasa_base") or {}).get("prob_t1") if isinstance(g("base_rate") or g("tasa_base") or {}, dict) else None
+        try:
+            e0, s0, t0 = float((g("entry") or {}).get("price") or g("ref_px")), float(g("stop")), float((g("targets") or [None])[0])
+            neu = abs(e0 - s0) / (abs(e0 - s0) + abs(t0 - e0))
+        except (TypeError, ValueError, ZeroDivisionError):
+            neu = None
+        if fu == "juicio" and bg is not None and abs(float(pr) - float(bg)) < 0.005:
+            W.append("prob_t1 %.3f es la tasa base del generador: la fuente es base_generador, no juicio" % float(pr))
+        elif fu == "juicio" and neu is not None and abs(float(pr) - neu) < 0.005:
+            W.append("prob_t1 %.3f es la neutral que sale de los niveles: la fuente es neutral, no juicio" % float(pr))
+        elif fu == "neutral" and neu is not None and abs(float(pr) - neu) > 0.02:
+            W.append("prob_t1_fuente dice neutral y prob_t1 %.3f no es la neutral %.3f" % (float(pr), neu))
+        elif fu == "base_generador" and not str(g("origen") or "").startswith("candidata:"):
+            W.append("prob_t1_fuente dice base_generador y la idea no viene de una candidata: una tasa base de otro setup no vale; usá la neutral o tu juicio")
+        elif fu == "base_propia" and not (isinstance(g("prob_t1_base"), dict) and g("prob_t1_base").get("n") and g("prob_t1_base").get("fuente")):
+            W.append("base_propia sin prob_t1_base {n, fuente}")
+    if v15 and (hip or g("sleeve") == "exploration") and not g("atr"):
+        (W if hip else E).append("sin atr no se puede armar la orden límite a la referencia ± 0,3 ATR (charter sección 7)%s" % ("; la hipótesis se puntúa a mercado" if hip else ""))
+    r14 = orden_cp14(p, idea)
+    if r14:
+        C["orden"] = r14
+        na = nace_anulada(idea, r14)
+        if na:
+            W.append("la orden nace anulada: a la referencia %s; alejá el stop o cambiá los niveles (charter sección 7)" % na)
     sb = g("stop_basis")
     if sb not in ("toque", "cierre"):
         (E if exige else W).append("falta stop_basis: 'toque' o 'cierre' (cómo se invalida la tesis; el libro ejecuta por toque)")
@@ -1307,7 +1492,8 @@ def validate_idea(p, idea, prices=None):
         W.append("opciones BYMA: multiplier esperado 100 (es %s)" % m)
     if ac in DERIV and not g("margin_class"):
         W.append("CFD sin margin_class")
-    if g("sector") and not g("broad_etf") and not g("sector_gics") and sector_key(idea) not in GICS and country_of(idea) != "AR":
+    con_sector = ac in ("cedear", "stock_ar") or (ac == "cfd" and (g("margin_class") or "stock") == "stock")  # cripto, metales, energía, monedas e índices no tienen sector GICS (CIO_20261228_1)
+    if con_sector and g("sector") and not g("broad_etf") and not g("sector_gics") and sector_key(idea) not in GICS and country_of(idea) != "AR":
         W.append("sector '%s' no se reconoce como uno de los 11 GICS: agregá sector_gics para que sume en el tope de 35%% con los demás" % g("sector"))
     fe = p.financing_entry(venue, g("margin_class"), g("instrument")) if ac in DERIV else None
     if fe is not None and not fe.get("verificado"):
@@ -1405,6 +1591,34 @@ def cmd_validate(a):
 
 
 # ---------------- sizing y límites ----------------
+def accion_us(o, no_accion=()):
+    """True si la posición u orden es exposición a acciones de EE.UU. (papeles, ETF de acciones de EE.UU. e índices): cuenta en el tope
+    neto de la exploración (CIOW_20261226_2). Quedan afuera cripto, Argentina, emergentes, oro, petróleo, bonos y dólar (no_accion)."""
+    ac, k = o.get("asset_class"), str(o.get("instrument") or "")
+    if ac in AR_CLASSES or ac in ("crypto", "fx_cfd", "option") or country_of(o) not in ("US", "GLOBAL"):
+        return False
+    t = k[:-3] if k.endswith(".US") else k[:-1] if (ac == "cedear" and k.endswith("D")) else k
+    if t in no_accion:
+        return False
+    return ac == "cedear" or o.get("margin_class") in ("stock", "index_us") or (o.get("margin_class") is None and k.endswith(".US"))
+
+
+def neto_us_exploracion(p, st, mep=None):
+    """Nocional neto (compras menos ventas) en acciones de EE.UU. de las posiciones y órdenes de exploración, en USD."""
+    cfg, tot = p.d.get("exploration") or {}, 0.0
+    for x in st.get("positions", []):
+        if not x.get("closed") and x.get("sleeve") == "exploration" and accion_us(x, cfg.get("no_accion_us") or ()):
+            tot += sgn(x.get("direction")) * float(x.get("notional_usd") or 0)
+    pos = tot
+    for o in st.get("pending_orders", []):
+        if o.get("sleeve") == "exploration" and not o.get("action") and accion_us(o, cfg.get("no_accion_us") or ()):
+            try:
+                tot += sgn(o.get("direction")) * float(o["qty"]) * float(o.get("ref_px") or o.get("price")) * float(o.get("multiplier", 1)) * fxu(o.get("ccy", "USD"), mep or st.get("mep"))
+            except (TypeError, ValueError, KeyError):
+                continue
+    return pos, tot
+
+
 def exposures(st):
     return st.get("exposures_pct") or {}
 
@@ -1607,6 +1821,16 @@ def cmd_size(a):
     notional = qty * unit
     risk_usd = qty * risk_unit
     chk("cantidad_minima", qty, ">= lote %s" % lot, qty >= lot - EPS)
+    orden = None
+    if XP:
+        tn = (XP.get("max_neto_us") or {}).get(reg_name)
+        if tn is not None and accion_us(idea, XP.get("no_accion_us") or ()):
+            # se rechaza y no se achica: todas las ideas del cupo llevan el mismo riesgo, y la que no entra se registra como hipótesis
+            net0 = neto_us_exploracion(p, st, mep)[1] / nav * 100
+            net1 = net0 + s * notional / nav * 100
+            chk("exploracion_neto_acciones_us", rnd(net1, 2), "neto comprado en acciones de EE.UU. hasta %.0f%% del NAV en %s (hoy %.1f%%); si no entra, hipótesis" % (tn * 100, reg_name, net0),
+                s < 0 or net1 <= tn * 100 + EPS)
+        orden = orden_cp14(p, idea, D(a.asof) if getattr(a, "asof", None) else dt.date.today())
     move = abs(T[0] - px) / px if T else 0.0
     hurdle, min_rr = (XP["cost_hurdle_mult"], XP["min_rr"]) if XP else (p.d["cost_hurdle_mult"], L["min_rr"])
     chk("hurdle_costos", move, ">= %sx costo ida y vuelta (%.2f%%)" % (hurdle, rt * 100), move >= hurdle * rt)
@@ -1625,7 +1849,7 @@ def cmd_size(a):
     ok = all(c["ok"] for c in checks if c["hard"])
     jdump({"engine_version": ENGINE_VERSION, "ok": ok, "qty": qty, "binding_constraint": binding,
            "notional_usd": rnd(notional), "risk_usd": rnd(risk_usd), "risk_pct": rnd(risk_usd / nav * 100, 3),
-           "rt_cost_pct": rnd(rt * 100, 3), "exit_policy": policy, "family": p.family(tag), "regime": reg_name,
+           "rt_cost_pct": rnd(rt * 100, 3), "exit_policy": policy, "family": p.family(tag), "regime": reg_name, **({"orden": orden} if orden else {}),
            "checks": checks, "caps_qty": {k: rnd(v, 4) for k, v in caps.items()}, "warnings": warns}, a.out)
 
 
@@ -1655,6 +1879,9 @@ def cmd_check(a):
         row("exploracion_nocional_pct", x_.get("pct"), p.d["exploration"]["max_notional"] * 100)
         row("exploracion_riesgo_abierto_pct", x_.get("riesgo_abierto_pct"), p.d["exploration"]["max_open_risk"] * 100)
         row("exploracion_posiciones", x_.get("posiciones"), p.d["exploration"]["max_positions"])
+        tn = (p.d["exploration"].get("max_neto_us") or {}).get(a.regime or st.get("regime") or "NEUTRAL")
+        if tn is not None and st.get("nav_usd"):
+            row("exploracion_neto_us_con_ordenes_pct", max(0.0, neto_us_exploracion(p, st)[1] / float(st["nav_usd"]) * 100), tn * 100)
         if p.d["exploration"].get("reserva_ar") and x_.get("posiciones_ar") is not None:
             row("exploracion_posiciones_fuera_de_argentina", (x_.get("posiciones") or 0) - x_["posiciones_ar"], p.d["exploration"]["max_positions"] - p.d["exploration"]["reserva_ar"])
     broad = {x.get("issuer") or x["instrument"] for x in st.get("positions", []) if x.get("broad_etf") and x.get("sleeve") != "systematic"}
@@ -1669,7 +1896,7 @@ def cmd_check(a):
         v = max(0.0, (v or 0) - sis.get(k, 0))
         if k != "s/d":
             row("sector:" + k, v, L["max_sector"] * 100)
-    for k, rg in sleeve_ranges(reg, bool((st.get("rules_state") or {}).get("en_cash"))).items():
+    for k, rg in sleeve_ranges(reg, bool((st.get("rules_state") or {}).get("en_cash")), sysp, L.get("satelites_min0_nucleo")).items():
         v = (st.get("sleeves") or {}).get(k, {}).get("pct") or 0.0
         rows.append({"name": "sleeve:" + k, "value": v, "limit": rg, "util_pct": None,
                      "status": "ok" if rg[0] - EPS <= v <= rg[1] + EPS else "warn"})
@@ -2224,6 +2451,14 @@ def cmd_risk(a):
         return None
     res["stress"] = []
     for sc in cfg["stress"]:
+        if sc["shocks"].get("canje_cedear_d") == "observado":  # canje CCL/MEP observado (RSK_20261225_2)
+            f_l = os.path.join(a.data, "latest.json")
+            cj = (((jload(f_l, {}) if os.path.exists(f_l) else {}) or {}).get("items") or {}).get("CANJE_PCT") or {}
+            if cj.get("px") is None:
+                warns.append("stress '%s': sin CANJE_PCT en latest.json; no se calcula" % sc["name"])
+                continue
+            c_ = float(cj["px"]) / 100.0
+            sc = {**sc, "shocks": {**sc["shocks"], "canje_cedear_d": -c_ / (1 + c_) * 100}, "supuesto": "%s. Canje %.2f%% (%s)" % (sc.get("supuesto") or "", c_ * 100, cj.get("date") or "latest.json de la corrida")}
         rows = []
         for k, w, pos in expo:
             sh = shock_of(k, pos, sc["shocks"])
@@ -2234,7 +2469,7 @@ def cmd_risk(a):
         pf = {name: rnd(sum(float(x["weight"]) * (shock_of(x["key"], pro_pos.get(x["key"]), sc["shocks"]) or 0) for x in items) +
                         sum(r_["peso_pct"] * r_["shock_pct"] for r_ in rows) / 100, 3) for name, items in pro.items()}
         res["stress"].append({"scenario": sc["name"], "pnl_pct": rnd(sum(r_["peso_pct"] * r_["shock_pct"] for r_ in rows) / 100, 3),
-                              "pro_forma_pnl_pct": pf, "posiciones": rows, "supuesto": sc.get("supuesto")})
+                              "pro_forma_pnl_pct": pf, "posiciones": rows, "supuesto": sc.get("supuesto"), **({"informativo": True} if sc.get("informativo") else {})})
     res["liquidity"], res["stop_quality"] = [], []
     for k, w, pos in expo:
         if pos.get("asset_class") in DERIV:
@@ -2340,21 +2575,27 @@ def cmd_shadow(a):
     jdump({"engine_version": ENGINE_VERSION, "book": bk, "trades": trades, "warnings": warns}, a.out)
 
 
-def replay_core(p, idea, path, policy=None, mep=None, mep_by_date=None, stop_basis=None):
-    """Simula una idea sobre un path de barras diarias con las mismas reglas que el libro. stop_basis 'cierre': el stop se mira al cierre."""
+def replay_core(p, idea, path, policy=None, mep=None, mep_by_date=None, stop_basis=None, sin_regla_entrada=False):
+    """Simula una idea sobre un path de barras diarias con las mismas reglas que el libro. stop_basis 'cierre': el stop se mira al cierre.
+    Exploración e hipótesis desde el charter 1.15 entran con la orden de orden_cp14; sin_regla_entrada la ignora (para medir la regla)."""
     entry = idea.get("entry") or {}
     created = str(idea.get("decision_date") or idea.get("created_at") or path[0]["date"])[:10]
     hd = int(idea.get("horizon_days") or 30)
+    cd = idea.get("cio_decision") if isinstance(idea.get("cio_decision"), dict) else {}
+    rige = max(created, str(cd.get("valid_from") or cd.get("ts") or created)[:10]) if cd.get("decision") == "approved" else created  # con orden del CIO, como en el libro
     o = {"idea_id": idea.get("id"), "instrument": idea["instrument"], "asset_class": idea.get("asset_class") or "cfd",
          "ccy": idea.get("ccy") or "USD", "direction": idea.get("direction", "long"), "qty": float(idea.get("qty") or 1),
          "multiplier": idea.get("multiplier") or 1, "type": entry.get("type", "MKT"), "price": entry.get("price"),
-         "valid_from": created, "valid_until": str(entry.get("valid_until") or D(created) + dt.timedelta(days=5))[:10],
+         "valid_from": rige, "decided_at": created, "valid_until": str(entry.get("valid_until") or D(rige) + dt.timedelta(days=5))[:10],
          "stop": idea.get("stop"), "targets": idea.get("targets"), "atr": idea.get("atr"), "lot": idea.get("lot") or 1,
          "horizon_until": idea.get("horizon_until") or str(D(created) + dt.timedelta(days=hd)),
          "strategy_tag": idea.get("strategy_tag"), "exit_policy": policy or idea.get("exit_policy"), "liquid": idea.get("liquid"),
          "venue": idea.get("venue"), "margin_class": idea.get("margin_class")}  # sin venue, los costos eran los genéricos y no los del libro
     if stop_basis == "cierre":
         o["stop_basis_sim"] = "cierre"
+    r14 = None if sin_regla_entrada else orden_cp14(p, idea)
+    if r14:
+        o.update({k: v for k, v in r14.items() if k != "valid_until"})
     st = {"cash_usd": 1e12, "positions": [], "pending_orders": [o], "engine": {}}
     out = {"ledger": [], "idea_updates": [], "closed": [], "expired_orders": [], "warnings": [], "audit": []}
     px = Prices({"items": {idea["instrument"]: {"closes": path, "ccy": o["ccy"], "source": "replay"}}, "mep": {"value": mep}, "mep_by_date": mep_by_date or {}})
@@ -2364,6 +2605,8 @@ def replay_core(p, idea, path, policy=None, mep=None, mep_by_date=None, stop_bas
     bk.accrue(asof)
     res = {"engine_version": ENGINE_VERSION, "idea_id": idea.get("id"), "policy": p.policy_for(idea.get("strategy_tag"), o["exit_policy"]),
            "family": p.family(idea.get("strategy_tag"))}
+    if out["ledger"]:
+        res["entry_date"] = str(out["ledger"][0]["date"])
     if out["closed"]:
         res.update(status="closed", **{k: v for k, v in out["closed"][0].items() if k not in ("pos_id", "instrument")})
     elif st["positions"]:
@@ -2373,8 +2616,10 @@ def replay_core(p, idea, path, policy=None, mep=None, mep_by_date=None, stop_bas
         unreal = s * pos["qty"] * (float(c) - pos["entry_px"]) * pos["multiplier"] * fxu(pos["ccy"], px.mep_for(asof))
         tot = pos["realized_usd"] + unreal - pos["financing_usd"]
         res.update(status="open_at_end", mark_px=c, pnl_usd=rnd(tot, 4), r_multiple=rnd(tot / pos["risk_init_usd"], 3) if pos["risk_init_usd"] else None)
+    elif out.get("anuladas"):
+        res.update(status="annulled", motivo=out["anuladas"][0]["motivo"], fecha=out["anuladas"][0]["fecha"], px=out["anuladas"][0]["px"])
     else:
-        res.update(status="not_filled")
+        res.update(status="not_filled", vencida=bool(out["expired_orders"]))
     return res
 
 
@@ -2454,7 +2699,7 @@ def twins_core(p, idea, b, r_idea, n=200, mbd=None, anios=5):
             path.append(x)
             if x["date"] > fin:
                 break
-        g = {**idea, "entry": {"type": "MKT", "valid_until": str(D(path[0]["date"]) + dt.timedelta(days=5))}, "decision_date": path[0]["date"] if idea.get("asset_class") != "crypto" else b[i]["date"],
+        g = {**idea, "cio_decision": None, "entry": {"type": "MKT", "price": c, "valid_until": str(D(path[0]["date"]) + dt.timedelta(days=5))}, "decision_date": path[0]["date"] if idea.get("asset_class") != "crypto" else b[i]["date"],
              "horizon_until": str(D(path[0]["date"]) + dt.timedelta(days=dias)), "stop": c + ds * A, "targets": [c + z * A for z in dT], "atr": A, "qty": 1, "lot": 1e-9}
         r = replay_core(p, g, path, None, (mbd or {}).get(path[0]["date"]) or (1.0 if idea.get("ccy") == "ARS" else None), mbd)
         if r.get("r_multiple") is not None:
@@ -2503,6 +2748,78 @@ def score_idea(p, idea, data, asof, n=200, cache=None, mbd=None):
     return out
 
 
+def _mercados(data, cache):
+    """{clave: us | us_corta | etf | ar | hd | cripto} de hist/mercados.json (capa de datos, universo del generador de candidatas)."""
+    if "__mercados__" not in cache:
+        f = os.path.join(data, "hist/mercados.json")
+        cache["__mercados__"] = ((jload(f, {}) or {}).get("items") or {}) if os.path.exists(f) else {}
+    return cache["__mercados__"]
+
+
+def _lado(b, k0):
+    """True si el cierre está sobre su media de 200 ruedas (de 100 si todavía no las tiene, como el generador), None sin historia."""
+    n = 200 if k0 + 1 >= 200 else 100
+    return None if k0 + 1 < n else b[k0]["c"] > sum(x["c"] for x in b[k0 + 1 - n:k0 + 1]) / n
+
+
+def twins_fecha(p, idea, data, asof, b, r_idea, n=200, cache=None, mbd=None):
+    """Gemelos de la misma fecha (CIOW_20261226_1): la misma entrada, el mismo día, en los otros instrumentos del mismo mercado y del mismo lado
+    de su media de 200, con los niveles a la misma distancia en ATR y el mismo horizonte, salida, costos y regla de entrada. Mide la elección del
+    papel sin el movimiento del mercado. Los que no terminaron valen a la última barra (abiertos): con completo = false se vuelve a puntuar."""
+    import random
+    cache = cache if cache is not None else {}
+    mk = _mercados(data, cache)
+    key = str(idea.get("proxy") or idea["instrument"])
+    base = key[:-1] + ".US" if key.endswith("D") and key[:-1] + ".US" in mk else key  # MSFTD se compara con las acciones de EE.UU., sin MSFT
+    m = mk.get(base)
+    if not m:
+        return {"n": 0, "nota": "sin hist/mercados.json" if not mk else "%s no está en un mercado del generador" % key}
+    f0 = str(idea.get("decision_date") or idea.get("created_at"))[:10]
+    atr, _ = _atr_sma(b)
+    k0 = max((i for i, x in enumerate(b) if x["date"] < f0), default=None)
+    px = float((idea.get("entry") or {}).get("price") or idea.get("ref_px") or (b[k0]["c"] if k0 is not None else 0))
+    a0 = float(idea.get("atr") or 0) or (atr[k0] if k0 is not None else None)
+    if k0 is None or not a0 or not px or idea.get("stop") is None:
+        return {"n": 0, "mercado": m, "nota": "sin historia, ATR o stop"}
+    m = "us" if m == "us_corta" else m  # us_corta son las acciones de EE.UU. que se sumaron el 23-dic: el mismo mercado
+    lado, dias = _lado(b, k0), _dias(idea)
+    ds, dT = (float(idea["stop"]) - px) / a0, [(float(x) - px) / a0 for x in idea.get("targets") or []]
+    otros = sorted(k for k, v in mk.items() if ("us" if v == "us_corta" else v) == m and k not in (key, base) and k.replace(".US", "") != str(idea.get("issuer") or ""))
+    rg = random.Random("fecha:" + str(idea.get("id")))
+    if len(otros) > n:
+        otros = rg.sample(otros, n)
+    rs, abiertos, sin_entrar = [], 0, 0
+    for k in otros:
+        if ("b", k) not in cache:
+            bb = _barras(data, k)
+            cache[("b", k)] = (bb, _atr_sma(bb)[0])
+        bb, aa = cache[("b", k)]
+        i = max((j for j, x in enumerate(bb) if x["date"] < f0), default=None)
+        if i is None or i < 14 or not aa[i] or (D(f0) - D(bb[i]["date"])).days > 7:
+            continue
+        if lado is not None and _lado(bb, i) != lado:
+            continue
+        path = [x for x in bb[i + 1:] if x["date"] <= asof]
+        c, A = bb[i]["c"], aa[i]
+        if not path or c + ds * A <= 0:
+            continue
+        g = {**idea, "instrument": k, "proxy": None, "entry": {"type": "MKT", "price": c, "valid_until": str(D(f0) + dt.timedelta(days=5))}, "decision_date": f0,
+             "horizon_until": str(D(f0) + dt.timedelta(days=dias)), "stop": c + ds * A, "targets": [c + z * A for z in dT], "atr": A, "qty": 1, "lot": 1e-9, "multiplier": 1}
+        r = replay_core(p, g, path, None, (mbd or {}).get(path[0]["date"]) or (1.0 if idea.get("ccy") == "ARS" else None), mbd)
+        if r.get("r_multiple") is None:
+            sin_entrar += 1
+            continue
+        rs.append(r["r_multiple"])
+        abiertos += r["status"] == "open_at_end"
+    base = {"n": len(rs), "mercado": m, "lado_sma": None if lado is None else "arriba" if lado else "abajo", "abiertos": abiertos, "sin_entrar": sin_entrar, "completo": bool(rs) and abiertos == 0}
+    if len(rs) < 10:
+        return {**base, "nota": "pocos gemelos de la misma fecha"}
+    out = {**base, "r_medio": rnd(sum(rs) / len(rs), 3)}
+    if r_idea is not None:
+        out.update(percentil=rnd((sum(1 for x in rs if x < r_idea) + 0.5 * sum(1 for x in rs if x == r_idea)) / len(rs) * 100, 1), exceso_r=rnd(r_idea - sum(rs) / len(rs), 3))
+    return out
+
+
 def _score_idea(p, idea, data, asof, n=200, cache=None, mbd=None):
     key = idea.get("proxy") or idea["instrument"]
     cache = cache if cache is not None else {}
@@ -2512,7 +2829,7 @@ def _score_idea(p, idea, data, asof, n=200, cache=None, mbd=None):
     b = [x for x in cache[key] if x["date"] <= asof]
     f0 = str(idea.get("decision_date") or idea.get("created_at"))[:10]
     res = {"idea_id": idea.get("id"), "head": idea.get("head"), "strategy_tag": idea.get("strategy_tag"), "clase": "hipotesis" if idea.get("status") == "hypothesis" else "idea",
-           "status_idea": idea.get("status"), "sleeve": idea.get("sleeve"), "origen": idea.get("origen"), "stop_basis": idea.get("stop_basis"), "prob_t1": idea.get("prob_t1"), "asof": asof, "engine_version": ENGINE_VERSION}
+           "status_idea": idea.get("status"), "sleeve": idea.get("sleeve"), "origen": idea.get("origen"), "stop_basis": idea.get("stop_basis"), "prob_t1": idea.get("prob_t1"), "prob_t1_fuente": idea.get("prob_t1_fuente"), "asof": asof, "engine_version": ENGINE_VERSION}
     path = [x for x in b if x["date"] >= f0]
     if len(b) < 30 or not path:
         return {**res, "estado": "sin_datos" if len(b) < 30 else "pendiente"}
@@ -2520,7 +2837,18 @@ def _score_idea(p, idea, data, asof, n=200, cache=None, mbd=None):
     mep = (mbd or {}).get(path[-1]["date"]) or (max((mbd or {}).items())[1] if mbd else None)
     corre = lambda pol=None, sb=None: replay_core(p, idea, path, pol, mep, mbd, sb)
     r = corre()
+    r14 = orden_cp14(p, idea)
+    if r14:
+        res["regla_entrada"] = {k: r14[k] for k in ("type", "price", "valid_sessions") if r14.get(k) is not None}
+
+    def sin_regla():  # qué habría pasado a mercado, sin límite ni anulación: es la vara de la regla de entrada (EQ_20261225_1)
+        q = replay_core(p, idea, path, None, mep, mbd, None, True)
+        return {"estado": {"closed": "cerrada", "open_at_end": "pendiente"}.get(q["status"], q["status"]), "r": q.get("r_multiple")}
+    if r["status"] == "annulled":
+        return {**res, "estado": "anulada", "motivo": r["motivo"], "salida": r["fecha"], "sin_regla": sin_regla()}
     if r["status"] == "not_filled":
+        if r14 and r14.get("valid_sessions"):
+            return {**res, "estado": "sin_llenar", "sin_regla": sin_regla()} if r.get("vencida") else {**res, "estado": "pendiente"}
         vu = str((idea.get("entry") or {}).get("valid_until") or D(f0) + dt.timedelta(days=5))[:10]
         return {**res, "estado": "sin_llenar" if path[-1]["date"] >= vu else "pendiente"}
     if r["status"] != "closed":
@@ -2529,7 +2857,7 @@ def _score_idea(p, idea, data, asof, n=200, cache=None, mbd=None):
     out = {**res, "estado": "cerrada", "r": r["r_multiple"], "motivo": r.get("reason"), "salida": r.get("exit_date"), "politica": r["policy"],
            "r_stop_cierre": rc.get("r_multiple") if rc["status"] == "closed" else None, "path_source": "hist " + key,
            "otras_politicas": {pol: (lambda q: q.get("r_multiple") if q["status"] == "closed" else None)(corre(pol)) for pol in ("t1_be", "target_full", "trailing_atr", "time") if pol != r["policy"]}}
-    t1 = toco_t1(idea, path, f0)
+    t1 = toco_t1(idea, path, r.get("entry_date") or f0)  # desde que entró: antes del llenado no cuenta
     out["toco_t1"] = t1
     if t1 is not None and idea.get("prob_t1") is not None:
         out["brier"] = rnd((float(idea["prob_t1"]) - t1) ** 2, 4)
@@ -2538,6 +2866,7 @@ def _score_idea(p, idea, data, asof, n=200, cache=None, mbd=None):
             q = abs(px - float(idea["stop"])) / (abs(px - float(idea["stop"])) + abs(float(idea["targets"][0]) - px))
             out["brier_neutral"] = rnd((q - t1) ** 2, 4)  # la vara: la probabilidad que sale sólo de la distancia a los niveles
     out["gemelos"] = twins_core(p, idea, b, r["r_multiple"], n, mbd)
+    out["gemelos_fecha"] = twins_fecha(p, idea, data, asof, b, r["r_multiple"], n, cache, mbd)
     return out
 
 
@@ -2547,7 +2876,7 @@ def resumen_scores(rows):
     for x in rows:
         if x["estado"] != "cerrada":
             continue
-        for g in ("todas", "clase:" + x["clase"], "head:" + str(x["head"]), "sleeve:" + str(x["sleeve"] or "sin capital"), "tag:" + str(x["strategy_tag"])):
+        for g in ("todas", "clase:" + x["clase"], "head:" + str(x["head"]), "sleeve:" + str(x["sleeve"] or "sin capital"), "tag:" + str(x["strategy_tag"]), "prob_t1:" + str(x.get("prob_t1_fuente") or "sin declarar")):
             out.setdefault(g, []).append(x)
     res = {}
     for g, xs in out.items():
@@ -2559,7 +2888,10 @@ def resumen_scores(rows):
         res[g] = {"n": len(xs), "r_medio": rnd(m, 3) if m is not None else None, "aciertos_pct": rnd(sum(1 for v in r if v > 0) / len(r) * 100, 1) if r else None,
                   "peor_r": min(r) if r else None, "r_stop_cierre": med([x.get("r_stop_cierre") for x in xs]), "exceso_r_vs_gemelos": med([(x.get("gemelos") or {}).get("exceso_r") for x in xs]),
                   "percentil_gemelos": med([(x.get("gemelos") or {}).get("percentil") for x in xs]), "brier": br, "brier_neutral": bn,
-                  "brier_skill": rnd(1 - br / bn, 3) if br is not None and bn else None, "n_cruza_corte": sum(1 for x in xs if x.get("cruza_corte")), "ventaja_minima_detectable_r": rnd(2.49 * (sd or 1.5) / math.sqrt(len(r)), 2) if r else None}
+                  "brier_skill": rnd(1 - br / bn, 3) if br is not None and bn else None,
+                  "exceso_r_vs_gemelos_fecha": med([(x.get("gemelos_fecha") or {}).get("exceso_r") for x in xs]), "percentil_gemelos_fecha": med([(x.get("gemelos_fecha") or {}).get("percentil") for x in xs]),
+                  "n_gemelos_fecha": sum(1 for x in xs if (x.get("gemelos_fecha") or {}).get("percentil") is not None), "n_gemelos_fecha_completos": sum(1 for x in xs if (x.get("gemelos_fecha") or {}).get("completo")),
+                  "n_cruza_corte": sum(1 for x in xs if x.get("cruza_corte")), "ventaja_minima_detectable_r": rnd(2.49 * (sd or 1.5) / math.sqrt(len(r)), 2) if r else None}
     return res
 
 
@@ -2594,7 +2926,7 @@ def main():
         sp.set_defaults(fn=fn)
         return sp
     add("step", cmd_step, "state", "prices", "events", "params", "asof", "out")
-    add("size", cmd_size, "state", "idea", "params", "regime", "vetoes", "mep", "prices", "out")
+    add("size", cmd_size, "state", "idea", "params", "regime", "vetoes", "mep", "prices", "asof", "out")
     add("validate", cmd_validate, "idea", "params", "prices", "out")
     add("check", cmd_check, "state", "params", "regime", "out")
     add("cost", cmd_cost, "idea", "params", "out")
