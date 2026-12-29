@@ -156,9 +156,16 @@ def cedears_d(out, ruedas=5):
     d = os.path.join(out, "closes")
     dias = [(f[:-5], (leer(out, "closes/" + f, {}) or {}).get("px") or {}) for f in (sorted(os.listdir(d))[-ruedas:] if os.path.isdir(d) else [])]
     items = {}
-    for s, m in sorted(meta.items()):
-        if m.get("kind") != "cedears_d_derivado":
-            continue
+    # además de las D con serie en hist/ar, todas las de los papeles de EE.UU. que sigue la capa (EQ_20261225_2: faltaban TMOD, UBERD, GED y otras 90);
+    # si base y D no son el mismo papel en dos monedas (el caso BB y BBD), queda afuera
+    deriv = {s for s, m in meta.items() if m.get("kind") == "cedears_d_derivado"}
+    mep = (((leer(out, "latest.json", {}) or {}).get("items") or {}).get("MEP") or {}).get("px")
+    dir_u = os.path.join(out, "hist/us")
+    for t in (f[:-4] for f in os.listdir(dir_u)) if mep and os.path.isdir(dir_u) else []:
+        cb, cd = (ced.get(t) or {}).get("c"), (ced.get(t + "D") or {}).get("c")
+        if cb and cd and 0.8 < cd * mep / cb < 1.25:
+            deriv.add(t + "D")
+    for s in sorted(deriv):
         r = ced.get(s) or {}
         xs = [(p.get(s) or [0, 0])[:2] for _, p in dias]
         n = len(xs)
@@ -169,6 +176,39 @@ def cedears_d(out, ruedas=5):
     if not items:
         raise ValueError("sin especies D")
     return {"nota": "adv_usd: volumen propio de la especie D por su cierre, promedio de las últimas ruedas archivadas (las sin operaciones cuentan 0). Usar este adv_usd para la regla de liquidez.", "items": items}
+
+
+def bloque_cedear_d(items, t):
+    """Liquidez de la especie D de un papel de EE.UU. para decidir el ruteo sin cruzar archivos (EQ_20261225_2). Informa, no cambia señales."""
+    x = items.get(t + "D")
+    if not x:
+        return {"existe": False}
+    mx = round(0.10 * x["adv_usd"]) if x.get("adv_usd") is not None else None
+    return {"existe": True, "adv_usd": x.get("adv_usd"), "punta_pct": x.get("punta_pct"), "max_pos_usd": mx,
+            "apto_core": bool(x.get("punta_pct") is not None and x["punta_pct"] <= 3 and (mx or 0) >= 300)}
+
+
+def sumar_cedear_d(out):
+    """Agrega cedear_d a quotes/candidatas.json y a los .US de quotes/technicals.json. Devuelve cuántos instrumentos tocó."""
+    items = (leer(out, "quotes/cedears_d.json", {}) or {}).get("items") or {}
+    if not items:
+        raise ValueError("sin quotes/cedears_d.json")
+    n = 0
+    c = leer(out, "quotes/candidatas.json")
+    if c:
+        for x in c.get("candidatas") or []:
+            if str(x.get("instrument", "")).endswith(".US"):
+                x["cedear_d"] = bloque_cedear_d(items, x["instrument"][:-3])
+                n += 1
+        escribir(out, "quotes/candidatas.json", c)
+    t = leer(out, "quotes/technicals.json")
+    if t:
+        for k, x in (t.get("instruments") or {}).items():
+            if k.endswith(".US"):
+                x["cedear_d"] = bloque_cedear_d(items, k[:-3])
+                n += 1
+        escribir(out, "quotes/technicals.json", t)
+    return n
 
 
 def qc(out, hoy):
@@ -285,6 +325,17 @@ def main():
         s.loader.exec_module(F)
         etfs = set(json.load(open(os.path.join(AQUI, "universe.json")))["us_etfs"])
         tareas.append(("ext_us", "quotes/ext_us.json", lambda: extendido(a.out, F.sa_quote, etfs)))
+    if not a.sin_red and not a.solo:  # fundamentals: una vez por día (pipeline/fundamentales.py)
+        s2 = importlib.util.spec_from_file_location("fundamentales", os.path.join(AQUI, "fundamentales.py"))
+        FU = importlib.util.module_from_spec(s2)
+        s2.loader.exec_module(FU)
+        uni = json.load(open(os.path.join(AQUI, "universe.json")))
+        if not FU.fresco(a.out, "quotes/us_earnings.json", ahora):
+            tareas.append(("us_fundamentals", None, lambda: FU.eeuu(a.out, uni, ahora, escribir)))
+        if not FU.fresco(a.out, "quotes/fundamentals_ar.json", ahora):
+            tareas.append(("fundamentals_ar", None, lambda: FU.argentina(a.out, uni, ahora, escribir)))
+        tareas.append(("sp500_fwd_pe", None, lambda: FU.sp500_pe(a.out, ahora)))
+    tareas.append(("cedear_d_bloque", None, lambda: sumar_cedear_d(a.out)))
     tareas.append(("qc", None, lambda: qc(a.out, hoy)))
     tareas = [t for t in tareas if not a.solo or t[0] == a.solo]
     for nombre, rel, fn in tareas:
@@ -292,7 +343,7 @@ def main():
             r = fn()
             if rel:
                 escribir(a.out, rel, {"asof": sello, **r})
-            else:
+            elif nombre == "qc":
                 man["qc"] = r
             fuentes[nombre] = {"ok": True, "ts": sello}
         except Exception as e:  # noqa: BLE001
