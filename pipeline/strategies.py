@@ -117,13 +117,15 @@ def rsi(vals, n=2):
     return 100.0 if al == 0 else 100 - 100 / (1 + ag / al)
 
 
-def is_period_end(cal, i, freq):
+def is_period_end(cal, i, freq, cerrado=None):
+    """cerrado(fecha): días hábiles sin rueda. Sólo se usa en el último dato, para saber si la próxima rueda cae en otro período: con un
+    viernes feriado la semana cierra el jueves y target_next sale ese día (MAC_20261228_1). La historia ya usa la última barra de cada semana."""
     if freq == "daily":
         return True
     a = dt.date.fromisoformat(cal[i])
     if i + 1 >= len(cal):  # último dato: es fin de período sólo si la próxima rueda hábil cae en otro período (EXT_20261213_3)
         b = a + dt.timedelta(days=1)
-        while b.weekday() >= 5:
+        while b.weekday() >= 5 or (cerrado and cerrado(b)):
             b += dt.timedelta(days=1)
     else:
         b = dt.date.fromisoformat(cal[i + 1])
@@ -301,7 +303,7 @@ def simulate(sid, st, cal, start=None, diag=None, rf_out=None, fin=None, cash_ze
     for i, day in enumerate(cal):
         if start and day < start:
             # las reglas con estado (RSI2) necesitan correr también antes del inicio para no arrancar a ciegas
-            if is_period_end(cal, i, st["freq"]):
+            if is_period_end(cal, i, st["freq"], st.get("cerrado")):
                 pending = fn(st, day)
             continue
         if not started:
@@ -347,7 +349,7 @@ def simulate(sid, st, cal, start=None, diag=None, rf_out=None, fin=None, cash_ze
             pending = None
         nav = cash + sum(q * last_px.get(s, 0) for s, q in qty.items())
         nav_hist.append((day, nav))
-        if is_period_end(cal, i, st["freq"]):
+        if is_period_end(cal, i, st["freq"], st.get("cerrado")):
             pending = fn(st, day)
     return nav_hist, trades, qty, pending
 
@@ -603,6 +605,10 @@ def main():
         TR = json.load(open(TRIALS))
     except (OSError, ValueError):
         TR = {"trials": [], "metodo": None}
+    try:
+        FER_AR = set(json.load(open(os.path.join(A.data, "hist/feriados_ar.json"))) or [])
+    except (OSError, ValueError):
+        FER_AR = set()
     index, recs = [], {}
     for cfg in CFG["strategies"]:
         sid = cfg["id"]
@@ -615,7 +621,8 @@ def main():
             continue
         cal_src = px[assets[0]] if kind != "us" else (bench or px[assets[0]])
         cal = sorted(cal_src)
-        st = {"assets": assets, "px": px, "freq": cfg["freq"], "bench": bench, "cfg": cfg}
+        st = {"assets": assets, "px": px, "freq": cfg["freq"], "bench": bench, "cfg": cfg,
+              "cerrado": (lambda d: d in E.feriados_nyse(d.year)) if kind == "us" else (lambda d: d.isoformat() in FER_AR or (d.month, d.day) == (12, 31)) if kind == "ar_usd" else None}
         fwd = cfg.get("forward_start", FWD)  # una regla registrada después del 2026-12-07 corre forward desde su publicación
         bt_diag, fw_diag, now_diag, bt_rf = {}, {}, {}, []
         bt, bt_trades, _, _ = simulate(sid, st, cal, diag=bt_diag, rf_out=bt_rf)

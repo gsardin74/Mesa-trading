@@ -930,6 +930,9 @@ def build_latest(out, q, extra):
         if b_ and ud[-1] > br[-1]["date"]:
             put("BRENT_PROXY", round(float(br[-1]["v"]) * uso[ud[-1]] / uso[b_[-1]], 2), round((uso[ud[-1]] / uso[ud[-2]] - 1) * 100, 3) if len(ud) > 1 else None, "USD",
                 "proxy: Brent de FRED del %s × variación de USO (petróleo de EE.UU.: no capta cambios de la brecha Brent-WTI)" % br[-1]["date"], ud[-1])
+    pe = rcsv(out, "hist/sp500_fwd_pe.csv")  # semanal: lo escribe pipeline/fundamentales.py (RAT_20261222_1)
+    if pe:
+        put("SP500_FWD_PE", float(pe[-1]["fwd_pe"]), None, None, "FactSet Earnings Insight: P/E sobre BPA forward 12 meses, precio del %s" % pe[-1]["base"], pe[-1]["date"], unit="x")
     # Argentina
     for k, v in mep_ccl(q).items():
         put(k, v["px"], None, "ARS", v["src"])

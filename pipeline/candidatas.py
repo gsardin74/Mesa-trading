@@ -394,6 +394,9 @@ def main():
         x["r_medio"] = round(sum(rr) / len(rr), 3) if rr else None
         x["aciertos_pct"] = round(sum(1 for v in rr if v > 0) / len(rr) * 100, 1) if rr else None
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # mercado de cada clave del universo: con esto score arma los gemelos de la misma fecha (CIOW_20261226_1)
+    with open(os.path.join(a.data, "hist", "mercados.json"), "w") as fh:
+        json.dump({"asof": stamp, "nota": "mercado de cada instrumento del generador de candidatas; us_corta: menos de 200 ruedas de historia", "items": {k: m for k, m, _ in U}}, fh, ensure_ascii=False, separators=(",", ":"))
     orden = sorted(nuevas, key=lambda c: (not c["apta_exploracion"], c["ruedas"], c["mercado"], c["setup"], c["instrument"]))
     dump = lambda ruta, o: json.dump(o, open(ruta, "w"), ensure_ascii=False, separators=(",", ":"))
     dump(os.path.join(a.data, "quotes", "candidatas.json"), {"asof": stamp, "ultima_rueda_us": ult_us, "total": len(nuevas), "aptas": sum(c["apta_exploracion"] for c in nuevas),
